@@ -100,7 +100,7 @@ async function runGateway(b: Body, send: Send): Promise<{ data: ProposalT; sourc
     });
     return { data: r.output, sources: urlSources(r.sources) };
   } catch (e) {
-    if (isAuthError(e)) throw e;
+    if (isAuthError(e) || isBillingError(e)) throw e; // retrying won't help
     // Sonar occasionally returns JSON that doesn't match the schema: fall back to plain notes, then format them.
     send({ type: "status", text: "Re-reading the findings…" });
     const notes = await generateText({ model: SONAR, system: SYSTEM, prompt: researchPrompt(b), maxOutputTokens: 4000, abortSignal: signal });
@@ -120,6 +120,10 @@ function urlSources(src: readonly { sourceType: string; url?: string; title?: st
   const seen = new Map<string, string>();
   for (const s of src ?? []) if (s.sourceType === "url" && s.url && !seen.has(s.url)) seen.set(s.url, s.title ?? "");
   return [...seen].slice(0, 12).map(([url, title]) => ({ url, title }));
+}
+
+function isBillingError(e: unknown) {
+  return /credit card|insufficient|quota|balance|credit/i.test(e instanceof Error ? e.message : "");
 }
 
 function isAuthError(e: unknown) {
@@ -190,7 +194,8 @@ function errorText(e: unknown) {
   const name = (e as { name?: string })?.name ?? "";
   const msg = e instanceof Error ? e.message : "";
   if (isAuthError(e)) return "The research agent can't sign in to Vercel AI Gateway. It only works on the Vercel deployment.";
-  if (/insufficient|credit|quota|balance|402/i.test(msg)) return "The free AI Gateway credit for this month is used up. Try again next month.";
+  if (/credit card/i.test(msg)) return "The research agent isn't switched on yet: the site owner needs to add a card in Vercel → AI Gateway to unlock the free monthly credit.";
+  if (/insufficient|credit|quota|balance|402/i.test(msg)) return "The research agent's free AI credit for this month is used up. Try again next month.";
   if (/RateLimit/i.test(name) || /429/.test(msg)) return "The research agent is busy (rate limited). Try again in a minute.";
   if (/Timeout|Abort/i.test(name)) return "The research took too long. Please try again.";
   return msg ? `Research failed: ${msg}` : "Research failed. Please try again.";
