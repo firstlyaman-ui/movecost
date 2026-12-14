@@ -8,6 +8,7 @@ import {
 import EditableSection from "./EditableSection";
 import CashflowChart from "./CashflowChart";
 import ResearchAgent, { Update } from "./ResearchAgent";
+import TopEarners from "./TopEarners";
 
 interface Scenario { id: string; name: string; params: string; totalAvg: number; totalMin: number; oneTimeAvg: number; burnAvg: number; emergency: number; verdict: string; runway: number }
 const emptyOv = (): SectionOverride => ({ edits: {}, removed: [], added: [] });
@@ -43,6 +44,7 @@ export default function Planner() {
   const [income, setIncome] = useState(0);
   const [allOv, setAllOv] = useState<Record<string, Overrides>>({});
   const [ramp, setRamp] = useState(0); // 0 = use business default
+  const [agentPreset, setAgentPreset] = useState<{ q: string; n: number } | undefined>();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -327,6 +329,7 @@ export default function Planner() {
             cash={cash}
             heads={[res.reloc, res.living, res.setup, res.bizMonthly, res.reserves].flatMap((sec) => sec ? sec.lines.map((l) => ({ section: sec.key, key: l.key, label: l.label, min: l.min, avg: l.avg })) : [])}
             onApply={applyResearch}
+            preset={agentPreset}
           />
 
           {business && (
@@ -342,6 +345,14 @@ export default function Planner() {
               </div>
             </div>
           )}
+
+          <TopEarners
+            city={city}
+            cash={cash}
+            currentPlanId={bizId}
+            onPlan={(id) => { setBizId(id); setRamp(0); document.getElementById("results")?.scrollIntoView({ behavior: "smooth" }); }}
+            onResearch={(q) => setAgentPreset({ q, n: Date.now() })}
+          />
 
           <div className="card">
             <h3>Businesses that suit {city.name}</h3>

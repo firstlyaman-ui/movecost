@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 
@@ -22,11 +22,12 @@ interface Props {
   cash: number;
   heads: Head[];
   onApply: (u: Update) => void;
+  preset?: { q: string; n: number }; // set from elsewhere to pre-fill a question
 }
 
 const SECTION_NAMES: Record<string, string> = { reloc: "Relocation", living: "Living / month", setup: "Business setup", bizMonthly: "Business / month", reserves: "Reserves" };
 
-export default function ResearchAgent({ city, state, business, household, cash, heads, onApply }: Props) {
+export default function ResearchAgent({ city, state, business, household, cash, heads, onApply, preset }: Props) {
   const [mode, setMode] = useState<"costs" | "ask">("costs");
   const [question, setQuestion] = useState("");
   const [log, setLog] = useState<string[]>([]);
@@ -37,6 +38,14 @@ export default function ResearchAgent({ city, state, business, household, cash, 
   const [result, setResult] = useState<Result | null>(null);
   const [sources, setSources] = useState<{ url: string; title: string }[]>([]);
   const [applied, setApplied] = useState<Set<number>>(new Set());
+
+  // Another section asked to research something: switch to "Ask", fill the question and bring the agent into view
+  useEffect(() => {
+    if (!preset) return;
+    setMode("ask");
+    setQuestion(preset.q);
+    document.getElementById("agent")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [preset?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run() {
     setBusy(true); setError(""); setLog([]); setResult(null); setSources([]); setApplied(new Set());
@@ -83,7 +92,7 @@ export default function ResearchAgent({ city, state, business, household, cash, 
   const current = (u: Update) => heads.find((h) => h.section === u.section && h.key === u.key);
 
   return (
-    <div className="card agent">
+    <div className="card agent" id="agent">
       <div className="sec-head">
         <h3>Research agent <span className="badge">AI · live web search</span></h3>
       </div>
