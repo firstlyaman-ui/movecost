@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import type { Section } from "@/lib/calc";
-
-const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+import { inr } from "@/lib/format";
 
 interface Props {
   s: Section;

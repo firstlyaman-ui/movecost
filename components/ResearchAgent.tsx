@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+import { inr } from "@/lib/format";
 
 export interface Head { section: string; key: string; label: string; min: number; avg: number }
 export interface Update { section: "reloc" | "living" | "setup" | "bizMonthly" | "reserves"; key: string; label: string; min: number; avg: number; reason: string; sourceUrl: string; confidence: "high" | "medium" | "low" }

@@ -2,14 +2,7 @@
 
 import { useState } from "react";
 import type { Projection } from "@/lib/calc";
-
-const short = (n: number) => {
-  const a = Math.abs(n), s = n < 0 ? "−" : "";
-  if (a < 500) return "₹0";
-  if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(1)} Cr`;
-  if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(1)} L`;
-  return s + "₹" + Math.round(a / 1000) + "k";
-};
+import { compact } from "@/lib/format";
 
 export default function CashflowChart({ p }: { p: Projection }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -46,7 +39,7 @@ export default function CashflowChart({ p }: { p: Projection }) {
         {yTicks.map((v) => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="grid" />
-            <text x={L - 8} y={y(v) + 4} className="axis" textAnchor="end">{short(v)}</text>
+            <text x={L - 8} y={y(v) + 4} className="axis" textAnchor="end">{compact(v)}</text>
           </g>
         ))}
         <line x1={L} x2={W - R} y1={y(0)} y2={y(0)} className="zero" />
@@ -69,7 +62,7 @@ export default function CashflowChart({ p }: { p: Projection }) {
       {hover !== null && (
         <div className="tooltip chart-tip" style={{ left: `${(x(hover) / W) * 100}%` }}>
           <b>{hover === 0 ? "Right after moving" : `Month ${hover}`}</b>
-          {series.map((s) => <div key={s.name}><i style={{ background: s.color }} />{s.name}: {short(s.data[hover])}</div>)}
+          {series.map((s) => <div key={s.name}><i style={{ background: s.color }} />{s.name}: {compact(s.data[hover])}</div>)}
         </div>
       )}
       <ul className="legend">

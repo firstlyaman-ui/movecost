@@ -122,16 +122,6 @@ function urlSources(src: readonly { sourceType: string; url?: string; title?: st
   return [...seen].slice(0, 12).map(([url, title]) => ({ url, title }));
 }
 
-function isBillingError(e: unknown) {
-  return /credit card|insufficient|quota|balance|credit/i.test(e instanceof Error ? e.message : "");
-}
-
-function isAuthError(e: unknown) {
-  const name = (e as { name?: string })?.name ?? "";
-  const msg = e instanceof Error ? e.message : "";
-  return /Authentication|LoadAPIKey/i.test(name) || /Unauthenticated|AI_GATEWAY_API_KEY|No authentication/i.test(msg);
-}
-
 // ---------- Engine 2: Claude with web search (only if ANTHROPIC_API_KEY is set) ----------
 async function runClaude(b: Body, send: Send): Promise<{ data: ProposalT; sources: Source[] }> {
   const client = new Anthropic();
@@ -187,18 +177,30 @@ async function runClaude(b: Body, send: Send): Promise<{ data: ProposalT; source
   return { data, sources: [...sources].slice(0, 12).map(([url, title]) => ({ url, title })) };
 }
 
+// ---------- Errors ----------
+const msgOf = (e: unknown) => (e instanceof Error ? e.message : "");
+const nameOf = (e: unknown) => (e as { name?: string })?.name ?? "";
+const isAuthError = (e: unknown) => /Authentication|LoadAPIKey/i.test(nameOf(e)) || /Unauthenticated|AI_GATEWAY_API_KEY|No authentication/i.test(msgOf(e));
+const isBillingError = (e: unknown) => /credit|insufficient|quota|balance|402/i.test(msgOf(e));
+
 function errorText(e: unknown) {
   if (e instanceof Anthropic.RateLimitError) return "The research agent is busy (rate limited). Try again in a minute.";
   if (e instanceof Anthropic.AuthenticationError) return "The research agent's Anthropic API key is invalid.";
   if (e instanceof Anthropic.APIError) return `Research failed: ${e.message}`;
-  const name = (e as { name?: string })?.name ?? "";
-  const msg = e instanceof Error ? e.message : "";
+  const msg = msgOf(e);
   if (isAuthError(e)) return "The research agent can't sign in to Vercel AI Gateway. It only works on the Vercel deployment.";
   if (/credit card/i.test(msg)) return "The research agent isn't switched on yet: the site owner needs to add a card in Vercel → AI Gateway to unlock the free monthly credit.";
-  if (/insufficient|credit|quota|balance|402/i.test(msg)) return "The research agent's free AI credit for this month is used up. Try again next month.";
-  if (/RateLimit/i.test(name) || /429/.test(msg)) return "The research agent is busy (rate limited). Try again in a minute.";
-  if (/Timeout|Abort/i.test(name)) return "The research took too long. Please try again.";
+  if (isBillingError(e)) return "The research agent's free AI credit for this month is used up. Try again next month.";
+  if (/RateLimit/i.test(nameOf(e)) || /429/.test(msg)) return "The research agent is busy (rate limited). Try again in a minute.";
+  if (/Timeout|Abort/i.test(nameOf(e))) return "The research took too long. Please try again.";
   return msg ? `Research failed: ${msg}` : "Research failed. Please try again.";
+}
+
+/** Raw error, shown only on preview deployments to help debugging. */
+function previewDetail(e: unknown) {
+  if (process.env.VERCEL_ENV !== "preview") return {};
+  const cause = JSON.stringify((e as { cause?: unknown })?.cause ?? "");
+  return { detail: `${nameOf(e)}: ${msgOf(e)} ${cause}`.slice(0, 1500) };
 }
 
 async function run(b: Body, send: Send) {
@@ -207,8 +209,7 @@ async function run(b: Body, send: Send) {
     send({ type: "result", data, sources });
   } catch (e) {
     console.error("research failed", e);
-    const detail = process.env.VERCEL_ENV === "preview" ? { detail: `${(e as Error)?.name}: ${(e as Error)?.message} ${JSON.stringify((e as { cause?: unknown })?.cause ?? "")}`.slice(0, 1500) } : {};
-    send({ type: "error", text: errorText(e), ...detail });
+    send({ type: "error", text: errorText(e), ...previewDetail(e) });
   }
 }
 

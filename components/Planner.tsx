@@ -9,17 +9,10 @@ import EditableSection from "./EditableSection";
 import CashflowChart from "./CashflowChart";
 import ResearchAgent, { Update } from "./ResearchAgent";
 import TopEarners from "./TopEarners";
+import { inr, lakhs } from "@/lib/format";
 
 interface Scenario { id: string; name: string; params: string; totalAvg: number; totalMin: number; oneTimeAvg: number; burnAvg: number; emergency: number; verdict: string; runway: number }
 const emptyOv = (): SectionOverride => ({ edits: {}, removed: [], added: [] });
-
-const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
-const short = (n: number) => {
-  const a = Math.abs(n), s = n < 0 ? "−" : "";
-  if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(2)} Cr`;
-  if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(2)} L`;
-  return s + "₹" + Math.round(a).toLocaleString("en-IN");
-};
 
 function findCity(name: string): City | null {
   const n = name.trim().toLowerCase();
@@ -143,7 +136,7 @@ export default function Planner() {
 
   function saveScenario() {
     if (!res || !city) return;
-    const name = `${city.name} · ${business ? business.name : "Job move"} · ${short(cash)}`;
+    const name = `${city.name} · ${business ? business.name : "Job move"} · ${lakhs(cash)}`;
     setScenarios((s) => [...s.filter((x) => x.name !== name), {
       id: Date.now().toString(36), name, params: params().toString(), totalAvg: res.totalAvg, totalMin: res.totalMin, oneTimeAvg: res.oneTimeAvg,
       burnAvg: res.burnAvg, emergency: emergency.avg, verdict: res.verdict.title, runway: res.runwayMonths,
@@ -213,7 +206,7 @@ export default function Planner() {
           <label>
             <span>Total liquid cash (₹)</span>
             <input type="number" min={0} step={50000} value={cash || ""} onChange={(e) => setCash(Number(e.target.value))} />
-            <small className="hint">{cash > 0 ? short(cash) : "Savings you can actually use"}</small>
+            <small className="hint">{cash > 0 ? lakhs(cash) : "Savings you can actually use"}</small>
           </label>
         </div>
 
@@ -257,11 +250,11 @@ export default function Planner() {
           </div>
 
           <div className="tiles">
-            <div className="tile"><span>Total capital needed</span><b>{short(res.totalAvg)}</b><small>Minimum {short(res.totalMin)}</small></div>
-            <div className="tile"><span>One-time costs</span><b>{short(res.oneTimeAvg)}</b><small>Minimum {short(res.oneTimeMin)}</small></div>
-            <div className="tile"><span>Monthly burn</span><b>{short(res.burnAvg)}</b><small>Living{business ? " + business" : ""} · min {short(res.burnMin)}</small></div>
-            <div className="tile"><span>Emergency fund</span><b>{short(emergency.avg)}</b><small>Set aside · min {short(emergency.min)}</small></div>
-            <div className="tile"><span>{res.gap >= 0 ? "Surplus after plan" : "Shortfall vs average plan"}</span><b className={res.gap >= 0 ? "pos" : "neg"}>{short(res.gap)}</b><small>{res.gap < 0 && cash >= res.totalMin ? "Covered on the lean plan" : "Against average case"}</small></div>
+            <div className="tile"><span>Total capital needed</span><b>{lakhs(res.totalAvg)}</b><small>Minimum {lakhs(res.totalMin)}</small></div>
+            <div className="tile"><span>One-time costs</span><b>{lakhs(res.oneTimeAvg)}</b><small>Minimum {lakhs(res.oneTimeMin)}</small></div>
+            <div className="tile"><span>Monthly burn</span><b>{lakhs(res.burnAvg)}</b><small>Living{business ? " + business" : ""} · min {lakhs(res.burnMin)}</small></div>
+            <div className="tile"><span>Emergency fund</span><b>{lakhs(emergency.avg)}</b><small>Set aside · min {lakhs(emergency.min)}</small></div>
+            <div className="tile"><span>{res.gap >= 0 ? "Surplus after plan" : "Shortfall vs average plan"}</span><b className={res.gap >= 0 ? "pos" : "neg"}>{lakhs(res.gap)}</b><small>{res.gap < 0 && cash >= res.totalMin ? "Covered on the lean plan" : "Against average case"}</small></div>
             <div className="tile"><span>Cash runway</span><b>{res.runwayMonths >= 999 ? "∞" : res.runwayMonths.toFixed(1) + " mo"}</b><small>Lean plan, after one-time costs</small></div>
           </div>
 
@@ -276,12 +269,12 @@ export default function Planner() {
                 {cash > res.totalAvg && <div className="seg rest" style={{ width: `${((cash - res.totalAvg) / barTotal) * 100}%` }}
                   onMouseMove={(e) => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); setTip({ x: e.clientX - r.left, text: `Unallocated cash: ${inr(cash - res.totalAvg)}` }); }} />}
               </div>
-              {cash < res.totalAvg && <div className="cashmark" style={{ left: `${(cash / barTotal) * 100}%` }}><span>Your cash {short(cash)}</span></div>}
+              {cash < res.totalAvg && <div className="cashmark" style={{ left: `${(cash / barTotal) * 100}%` }}><span>Your cash {lakhs(cash)}</span></div>}
               {tip && <div className="tooltip" style={{ left: tip.x }}>{tip.text}</div>}
             </div>
             <ul className="legend">
-              {alloc.map((a) => <li key={a.key}><i style={{ background: a.c }} />{a.key} <b>{short(a.v)}</b></li>)}
-              {cash > res.totalAvg && <li><i className="rest" />Unallocated <b>{short(cash - res.totalAvg)}</b></li>}
+              {alloc.map((a) => <li key={a.key}><i style={{ background: a.c }} />{a.key} <b>{lakhs(a.v)}</b></li>)}
+              {cash > res.totalAvg && <li><i className="rest" />Unallocated <b>{lakhs(cash - res.totalAvg)}</b></li>}
             </ul>
           </div>
 
@@ -292,7 +285,7 @@ export default function Planner() {
             {res.setup && <EditableSection s={res.setup} {...sectionProps("setup")} />}
             {res.bizMonthly && business && res.breakevenRevenue && (
               <EditableSection s={res.bizMonthly} {...sectionProps("bizMonthly")} extra={
-                <p className="callout">To break even you need roughly <b>{short(res.breakevenRevenue[0])}–{short(res.breakevenRevenue[1])} in monthly sales</b> (at ~{Math.round(business.margin * 100)}% gross margin). Typical time to break even: {business.breakeven[0]}–{business.breakeven[1]} months.</p>
+                <p className="callout">To break even you need roughly <b>{lakhs(res.breakevenRevenue[0])}–{lakhs(res.breakevenRevenue[1])} in monthly sales</b> (at ~{Math.round(business.margin * 100)}% gross margin). Typical time to break even: {business.breakeven[0]}–{business.breakeven[1]} months.</p>
               } />
             )}
             <EditableSection s={res.reserves} {...sectionProps("reserves")} extra={<p className="callout">Park reserves in a liquid fund or sweep-in FD, separate from your business account. Touch them only for genuine emergencies.</p>} />
@@ -315,7 +308,7 @@ export default function Planner() {
                   if (proj.leanOut === null) return `On the average plan cash runs out ${when(proj.avgOut)}; the lean plan stays positive for 24 months.`;
                   return `Cash runs out ${when(proj.leanOut)} on the lean plan${proj.avgOut !== null ? ` and ${when(proj.avgOut)} on the average plan` : ""}.`;
                 })()}
-                {" "}Assumes {business ? "sales ramp from 25% to break-even, then grow 3%/month" : "no new income"}{income ? ` plus ${short(income)}/month other income` : ""}.
+                {" "}Assumes {business ? "sales ramp from 25% to break-even, then grow 3%/month" : "no new income"}{income ? ` plus ${lakhs(income)}/month other income` : ""}.
               </p>
               <CashflowChart p={proj} />
             </div>
@@ -362,7 +355,7 @@ export default function Planner() {
                 <button key={s.biz.id} className={`sg ${s.biz.id === bizId ? "active" : ""}`} onClick={() => { setBizId(s.biz.id); }}>
                   <div className="sg-top"><b>{s.biz.name}</b><span className="fit">{s.fit}% fit</span></div>
                   <div className="meter"><div style={{ width: `${s.fit}%` }} /></div>
-                  <div className="sg-cap">Capital needed: {short(s.capitalMin)} – {short(s.capitalAvg)}</div>
+                  <div className="sg-cap">Capital needed: {lakhs(s.capitalMin)} – {lakhs(s.capitalAvg)}</div>
                   <ul>{s.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
                 </button>
               ))}
@@ -382,7 +375,7 @@ export default function Planner() {
                 <thead><tr><th>City</th><th className="num">Living / mo</th><th className="num">Total needed</th></tr></thead>
                 <tbody>
                   {bestFit.map((c) => (
-                    <tr key={c.city.id}><td><button className="link" onClick={() => setCityName(c.city.name)}>{c.city.name}</button></td><td className="num">{short(c.living)}</td><td className="num">{short(c.totalAvg)}</td></tr>
+                    <tr key={c.city.id}><td><button className="link" onClick={() => setCityName(c.city.name)}>{c.city.name}</button></td><td className="num">{lakhs(c.living)}</td><td className="num">{lakhs(c.totalAvg)}</td></tr>
                   ))}
                   {!bestFit.length && <tr><td colSpan={3}>No city in our data fits this budget for this business — try a lower-capex business.</td></tr>}
                 </tbody>
@@ -394,10 +387,10 @@ export default function Planner() {
             <h3>Your 90-day move plan</h3>
             <ol className="timeline">
               <li><b>Days −60 to −30 · Validate</b>Visit {city.name} for 3–4 days. Shortlist 2 localities, check commercial footfall at peak & off-peak, talk to 5 local shop owners. Open a separate business bank account.</li>
-              <li><b>Days −30 to 0 · Secure</b>Move the emergency fund ({short(emergency.avg)}) into a liquid account first. Book movers (get 3 quotes), negotiate deposits, apply for {business ? "GST, Udyam and Shop & Establishment registrations" : "address change and utility connections"}.</li>
+              <li><b>Days −30 to 0 · Secure</b>Move the emergency fund ({lakhs(emergency.avg)}) into a liquid account first. Book movers (get 3 quotes), negotiate deposits, apply for {business ? "GST, Udyam and Shop & Establishment registrations" : "address change and utility connections"}.</li>
               <li><b>Days 1–30 · Settle</b>Move in, register address (Aadhaar, bank, vehicle). {business ? "Sign the commercial lease with a rent-free fit-out period; start interiors and pre-launch marketing." : "Set up local healthcare, schooling and commute."}</li>
               <li><b>Days 31–60 · Launch</b>{business ? "Soft-launch to friends & neighbours, fix operations, then public launch with local digital ads and Google Business Profile." : "Track actual spending vs. this plan and adjust budget categories."}</li>
-              <li><b>Days 61–90 · Review</b>Compare actuals with this plan. {business ? `If monthly sales are under ${short((res.breakevenRevenue?.[0] ?? 0) * 0.5)} by day 90, cut fixed costs or pivot early.` : "Top up the emergency fund before any big purchases."}</li>
+              <li><b>Days 61–90 · Review</b>Compare actuals with this plan. {business ? `If monthly sales are under ${lakhs((res.breakevenRevenue?.[0] ?? 0) * 0.5)} by day 90, cut fixed costs or pivot early.` : "Top up the emergency fund before any big purchases."}</li>
             </ol>
           </div>
 
@@ -423,8 +416,8 @@ export default function Planner() {
                     {scenarios.map((sc) => (
                       <tr key={sc.id}>
                         <td><button className="link" onClick={() => loadScenario(sc)}>{sc.name}</button></td>
-                        <td className="num">{short(sc.totalAvg)}</td><td className="num">{short(sc.oneTimeAvg)}</td><td className="num">{short(sc.burnAvg)}</td>
-                        <td className="num">{short(sc.emergency)}</td><td className="num">{sc.runway >= 999 ? "∞" : sc.runway.toFixed(1) + " mo"}</td><td>{sc.verdict}</td>
+                        <td className="num">{lakhs(sc.totalAvg)}</td><td className="num">{lakhs(sc.oneTimeAvg)}</td><td className="num">{lakhs(sc.burnAvg)}</td>
+                        <td className="num">{lakhs(sc.emergency)}</td><td className="num">{sc.runway >= 999 ? "∞" : sc.runway.toFixed(1) + " mo"}</td><td>{sc.verdict}</td>
                         <td><button className="del" onClick={() => setScenarios((s) => s.filter((x) => x.id !== sc.id))} aria-label={`Delete ${sc.name}`}>✕</button></td>
                       </tr>
                     ))}

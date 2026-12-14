@@ -3,13 +3,7 @@
 import { useMemo, useState } from "react";
 import type { City } from "@/lib/data";
 import { EarnerKind, topEarners } from "@/lib/earners";
-
-const short = (n: number) => {
-  const d = (v: number) => (v >= 10 ? v.toFixed(0) : v.toFixed(1).replace(/\.0$/, ""));
-  if (n >= 1e7) return `₹${d(n / 1e7)} Cr`;
-  if (n >= 1e5) return `₹${d(n / 1e5)} L`;
-  return "₹" + Math.round(n / 1000) + "k";
-};
+import { compact } from "@/lib/format";
 
 interface Props {
   city: City;
@@ -46,7 +40,7 @@ export default function TopEarners({ city, cash, currentPlanId, onPlan, onResear
             <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{LABELS[k]}</button>
           ))}
         </div>
-        <label className="chk"><input type="checkbox" checked={onlyAffordable} onChange={(e) => setOnlyAffordable(e.target.checked)} /> Only what my cash ({short(cash)}) can start</label>
+        <label className="chk"><input type="checkbox" checked={onlyAffordable} onChange={(e) => setOnlyAffordable(e.target.checked)} /> Only what my cash ({compact(cash)}) can start</label>
       </div>
       <div className="scroll-x">
         <table className="tbl earn">
@@ -79,10 +73,10 @@ export default function TopEarners({ city, cash, currentPlanId, onPlan, onResear
                     <i className="lean" style={{ width: `${(r.profit[0] / maxProfit) * 100}%` }} />
                     <i className="strong" style={{ left: `${(r.profit[0] / maxProfit) * 100}%`, width: `${((r.profit[1] - r.profit[0]) / maxProfit) * 100}%` }} />
                   </div>
-                  <span>{short(r.profit[0])} – {short(r.profit[1])}</span>
+                  <span>{compact(r.profit[0])} – {compact(r.profit[1])}</span>
                 </td>
-                <td className="num" data-label="Revenue / month">{short(r.revenue)}</td>
-                <td className="num" data-label="Investment">{short(r.e.invest[0])} – {short(r.e.invest[1])}</td>
+                <td className="num" data-label="Revenue / month">{compact(r.revenue)}</td>
+                <td className="num" data-label="Investment">{compact(r.e.invest[0])} – {compact(r.e.invest[1])}</td>
                 <td className="num" data-label="Payback">~{r.payback} mo</td>
                 <td>
                   {r.e.planId ? (
