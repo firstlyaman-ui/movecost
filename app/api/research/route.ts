@@ -202,7 +202,8 @@ async function run(b: Body, send: Send) {
     send({ type: "result", data, sources });
   } catch (e) {
     console.error("research failed", e);
-    send({ type: "error", text: errorText(e) });
+    const detail = process.env.VERCEL_ENV === "preview" ? { detail: `${(e as Error)?.name}: ${(e as Error)?.message} ${JSON.stringify((e as { cause?: unknown })?.cause ?? "")}`.slice(0, 1500) } : {};
+    send({ type: "error", text: errorText(e), ...detail });
   }
 }
 
