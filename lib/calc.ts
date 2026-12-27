@@ -278,5 +278,11 @@ export function toCSV(res: Result): string {
   }
   rows.push(["Summary", "Total capital needed", String(res.totalMin), String(res.totalAvg), ""]);
   rows.push(["Summary", "Monthly burn", String(res.burnMin), String(res.burnAvg), ""]);
-  return rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
+  return rows.map((r) => r.map(csvCell).join(",")).join("\n");
+}
+
+/** Quote a CSV cell and neutralize spreadsheet formula injection. */
+function csvCell(c: string): string {
+  const safe = /^[=+\-@\t\r]/.test(c) ? "'" + c : c;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
