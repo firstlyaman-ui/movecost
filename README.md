@@ -25,7 +25,7 @@ It chooses its AI engine automatically:
 | Default | Perplexity Sonar through Vercel AI Gateway | Nothing on Vercel: the deployment signs in with its own OIDC token. AI Gateway's free credit requires a card on the Vercel team. |
 | `ANTHROPIC_API_KEY` set | Claude with web search | An Anthropic API key (billed to that account). |
 
-Optional: set `RESEARCH_ACCESS_CODE` to require a code before anyone can run the agent. Each connection is also limited to 10 runs an hour.
+Set `RESEARCH_ACCESS_CODE` to require a code before anyone can run the agent. In production (`NODE_ENV=production`) the agent refuses requests with HTTP 503 until that variable is set, so the paid endpoint is not left open. Local development stays usable without it. Each connection is also limited to 10 runs an hour.
 
 The agent only works on Vercel deployments (or locally with `vercel env pull`). On preview deployments, `GET /api/research` runs a one-off smoke test; in production it returns 405.
 

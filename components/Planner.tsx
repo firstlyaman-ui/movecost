@@ -14,6 +14,92 @@ import { inr, lakhs } from "@/lib/format";
 interface Scenario { id: string; name: string; params: string; totalAvg: number; totalMin: number; oneTimeAvg: number; burnAvg: number; emergency: number; verdict: string; runway: number }
 const emptyOv = (): SectionOverride => ({ edits: {}, removed: [], added: [] });
 
+
+function newId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+function finiteNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function oneOf<T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T {
+  if (typeof value === "string" && allowed.every((a) => typeof a === "number")) {
+    const n = Number(value);
+    return (allowed as readonly unknown[]).includes(n) ? (n as T) : fallback;
+  }
+  return (allowed as readonly unknown[]).includes(value) ? (value as T) : fallback;
+}
+
+const SECTION_KEYS: SectionKey[] = ["reloc", "living", "setup", "bizMonthly", "reserves"];
+
+function sanitizeSection(raw: unknown): SectionOverride | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const edits: SectionOverride["edits"] = {};
+  if (o.edits && typeof o.edits === "object" && !Array.isArray(o.edits)) {
+    for (const [k, v] of Object.entries(o.edits as Record<string, unknown>)) {
+      if (!v || typeof v !== "object") continue;
+      const e = v as Record<string, unknown>;
+      const min = Number(e.min), avg = Number(e.avg);
+      if (!Number.isFinite(min) || !Number.isFinite(avg)) continue;
+      edits[k.slice(0, 80)] = { min, avg };
+    }
+  }
+  const removed = Array.isArray(o.removed) ? o.removed.filter((k): k is string => typeof k === "string").slice(0, 200) : [];
+  const added: SectionOverride["added"] = [];
+  if (Array.isArray(o.added)) {
+    for (const item of o.added.slice(0, 100)) {
+      if (!item || typeof item !== "object") continue;
+      const a = item as Record<string, unknown>;
+      if (typeof a.key !== "string" || typeof a.label !== "string") continue;
+      const min = Number(a.min), avg = Number(a.avg);
+      if (!Number.isFinite(min) || !Number.isFinite(avg)) continue;
+      added.push({ key: a.key.slice(0, 80), label: a.label.slice(0, 200), min, avg });
+    }
+  }
+  return { edits, removed, added };
+}
+
+function sanitizeOverrides(raw: unknown): Overrides {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Overrides = {};
+  for (const key of SECTION_KEYS) {
+    const sec = sanitizeSection((raw as Record<string, unknown>)[key]);
+    if (sec) out[key] = sec;
+  }
+  return out;
+}
+
+function sanitizeOverrideStore(raw: unknown): Record<string, Overrides> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, Overrides> = {};
+  for (const [ctx, value] of Object.entries(raw as Record<string, unknown>).slice(0, 200)) {
+    out[ctx.slice(0, 200)] = sanitizeOverrides(value);
+  }
+  return out;
+}
+
+function sanitizeScenarios(raw: unknown): Scenario[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Scenario[] = [];
+  for (const item of raw.slice(-6)) {
+    if (!item || typeof item !== "object") continue;
+    const s = item as Record<string, unknown>;
+    if (typeof s.id !== "string" || typeof s.name !== "string" || typeof s.params !== "string" || typeof s.verdict !== "string") continue;
+    const nums = [s.totalAvg, s.totalMin, s.oneTimeAvg, s.burnAvg, s.emergency, s.runway].map(Number);
+    if (nums.some((n) => !Number.isFinite(n))) continue;
+    out.push({
+      id: s.id, name: s.name, params: s.params, verdict: s.verdict,
+      totalAvg: nums[0], totalMin: nums[1], oneTimeAvg: nums[2], burnAvg: nums[3], emergency: nums[4], runway: nums[5],
+    });
+  }
+  return out;
+}
+
 function findCity(name: string): City | null {
   const n = name.trim().toLowerCase();
   if (!n) return null;
@@ -45,23 +131,23 @@ export default function Planner() {
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     let ovStore: Record<string, Overrides> = {};
-    try { ovStore = JSON.parse(localStorage.getItem("movecost.overrides") ?? "{}"); } catch {}
-    try { setScenarios(JSON.parse(localStorage.getItem("movecost.scenarios") ?? "[]")); } catch {}
+    try { ovStore = sanitizeOverrideStore(JSON.parse(localStorage.getItem("movecost.overrides") ?? "{}")); } catch {}
+    try { setScenarios(sanitizeScenarios(JSON.parse(localStorage.getItem("movecost.scenarios") ?? "[]"))); } catch { setScenarios([]); }
     const src = p.get("city") ? p : new URLSearchParams(localStorage.getItem("movecost.last") ?? "");
     if (src.get("city")) {
-      setCityName(src.get("city")!);
-      if (src.get("tier")) setTier(Number(src.get("tier")) as 1 | 2 | 3);
-      if (src.get("biz")) setBizId(src.get("biz")!);
-      if (src.get("cash")) setCash(Number(src.get("cash")));
-      if (src.get("from")) setFromName(src.get("from")!);
-      if (src.get("a")) setAdults(Number(src.get("a")));
-      if (src.get("k")) setKids(Number(src.get("k")));
-      if (src.get("h")) setHome(Number(src.get("h")) as HomeSize);
-      if (src.get("l")) setLifestyle(src.get("l") as Lifestyle);
-      if (src.get("emi")) setEmi(Number(src.get("emi")));
-      if (src.get("inc")) setIncome(Number(src.get("inc")));
+      setCityName(src.get("city")!.slice(0, 120));
+      if (src.get("tier")) setTier(oneOf(src.get("tier"), [1, 2, 3] as const, 2));
+      if (src.get("biz")) setBizId(src.get("biz")!.slice(0, 80));
+      if (src.get("cash")) setCash(finiteNumber(src.get("cash"), 2500000, 0, 1e12));
+      if (src.get("from")) setFromName(src.get("from")!.slice(0, 120));
+      if (src.get("a")) setAdults(Math.round(finiteNumber(src.get("a"), 2, 1, 8)));
+      if (src.get("k")) setKids(Math.round(finiteNumber(src.get("k"), 0, 0, 6)));
+      if (src.get("h")) setHome(oneOf(src.get("h"), [0, 1, 2] as const, 1));
+      if (src.get("l")) setLifestyle(oneOf(src.get("l"), ["frugal", "moderate", "comfortable"] as const, "moderate"));
+      if (src.get("emi")) setEmi(finiteNumber(src.get("emi"), 0, 0, 1e10));
+      if (src.get("inc")) setIncome(finiteNumber(src.get("inc"), 0, 0, 1e10));
       if (src.get("ov") && src.get("ctx")) {
-        try { ovStore = { ...ovStore, [src.get("ctx")!]: JSON.parse(src.get("ov")!) }; } catch {}
+        try { ovStore = { ...ovStore, [src.get("ctx")!.slice(0, 200)]: sanitizeOverrides(JSON.parse(src.get("ov")!)) }; } catch {}
       }
       if (p.get("city")) setShown(true);
     }
@@ -110,7 +196,7 @@ export default function Planner() {
     return o;
   });
   const addHead = (section: SectionKey) => (label: string, min: number, avg: number) => updOv(section, (o) => {
-    o.added.push({ key: "c" + Date.now().toString(36), label, min: Math.round(min), avg: Math.round(Math.max(min, avg)) });
+    o.added.push({ key: "c" + newId(), label, min: Math.round(min), avg: Math.round(Math.max(min, avg)) });
     return o;
   });
   const resetSection = (section: SectionKey) => () => updOv(section, () => null);
@@ -138,7 +224,7 @@ export default function Planner() {
     if (!res || !city) return;
     const name = `${city.name} · ${business ? business.name : "Job move"} · ${lakhs(cash)}`;
     setScenarios((s) => [...s.filter((x) => x.name !== name), {
-      id: Date.now().toString(36), name, params: params().toString(), totalAvg: res.totalAvg, totalMin: res.totalMin, oneTimeAvg: res.oneTimeAvg,
+      id: newId(), name, params: params().toString(), totalAvg: res.totalAvg, totalMin: res.totalMin, oneTimeAvg: res.oneTimeAvg,
       burnAvg: res.burnAvg, emergency: emergency.avg, verdict: res.verdict.title, runway: res.runwayMonths,
     }].slice(-6));
   }
@@ -315,6 +401,7 @@ export default function Planner() {
           )}
 
           <ResearchAgent
+            key={`${city.name}|${business?.id ?? "none"}`}
             city={city.name}
             state={known ? city.state : undefined}
             business={business?.name ?? null}

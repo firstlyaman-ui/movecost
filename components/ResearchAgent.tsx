@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { inr } from "@/lib/format";
 
 export interface Head { section: string; key: string; label: string; min: number; avg: number }
@@ -37,6 +37,23 @@ export default function ResearchAgent({ city, state, business, household, cash, 
   const [result, setResult] = useState<Result | null>(null);
   const [sources, setSources] = useState<{ url: string; title: string }[]>([]);
   const [applied, setApplied] = useState<Set<number>>(new Set());
+  const runId = useRef(0);
+  const scope = `${city}|${business ?? ""}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+
+  // Drop in-flight results if this panel is reused for a different city or business.
+  const scopeReady = useRef(false);
+  useEffect(() => {
+    if (!scopeReady.current) { scopeReady.current = true; return; }
+    runId.current += 1;
+    setBusy(false);
+    setLog([]);
+    setError("");
+    setResult(null);
+    setSources([]);
+    setApplied(new Set());
+  }, [scope]);
 
   // Another section asked to research something: switch to "Ask", fill the question and bring the agent into view
   useEffect(() => {
@@ -47,6 +64,9 @@ export default function ResearchAgent({ city, state, business, household, cash, 
   }, [preset?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run() {
+    const id = ++runId.current;
+    const startedFor = scope;
+    const stale = () => id !== runId.current || startedFor !== scopeRef.current;
     setBusy(true); setError(""); setLog([]); setResult(null); setSources([]); setApplied(new Set());
     try {
       const res = await fetch("/api/research", {
@@ -56,6 +76,7 @@ export default function ResearchAgent({ city, state, business, household, cash, 
       });
       if (!res.ok || !res.body) {
         const j = await res.json().catch(() => ({}));
+        if (stale()) return;
         if (res.status === 401) setNeedCode(true);
         throw new Error(j.error ?? `Research failed (${res.status})`);
       }
@@ -70,6 +91,7 @@ export default function ResearchAgent({ city, state, business, household, cash, 
         buf = parts.pop() ?? "";
         for (const line of parts) {
           if (!line.trim()) continue;
+          if (stale()) return;
           const ev = JSON.parse(line);
           if (ev.type === "status") setLog((l) => [...l, ev.text]);
           else if (ev.type === "result") { setResult(ev.data); setSources(ev.sources ?? []); }
@@ -77,9 +99,9 @@ export default function ResearchAgent({ city, state, business, household, cash, 
         }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Research failed");
+      if (!stale()) setError(e instanceof Error ? e.message : "Research failed");
     } finally {
-      setBusy(false);
+      if (!stale()) setBusy(false);
     }
   }
 
