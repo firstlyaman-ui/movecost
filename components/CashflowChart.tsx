@@ -14,7 +14,7 @@ export default function CashflowChart({ p }: { p: Projection }) {
   const rough = (rawHi - rawLo) / 4 || 1;
   const mag = Math.pow(10, Math.floor(Math.log10(rough)));
   const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((v) => v >= rough) ?? 10 * mag;
-  const lo = Math.floor(rawLo / step) * step, hi = Math.ceil(rawHi / step) * step;
+  const lo = Math.floor(rawLo / step) * step, hi = rawHi===rawLo ? lo+step : Math.ceil(rawHi / step) * step;
   const x = (m: number) => L + (m / n) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const path = (a: number[]) => a.map((v, m) => `${m ? "L" : "M"}${x(m).toFixed(1)},${y(v).toFixed(1)}`).join("");
@@ -48,8 +48,8 @@ export default function CashflowChart({ p }: { p: Projection }) {
         ))}
         {series.map((s) => (
           <g key={s.name}>
-            <path d={path(s.data)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" />
-            <text x={x(n) + 6} y={y(s.data[n]) + 4} className="endlabel">{s.name}</text>
+            <path d={path(s.data)} fill="none" stroke={s.color} strokeWidth={2} strokeDasharray={s.name==="Average plan"?"6 4":undefined} strokeLinejoin="round" />
+
           </g>
         ))}
         {hover !== null && (
@@ -66,8 +66,9 @@ export default function CashflowChart({ p }: { p: Projection }) {
         </div>
       )}
       <ul className="legend">
-        {series.map((s) => <li key={s.name}><i style={{ background: s.color }} />{s.name}</li>)}
+        {series.map((s) => <li key={s.name}><i style={{ background: s.color }} />{s.name} ({s.name==="Average plan"?"dashed":"solid"}): {compact(s.data[n])} at month {n}</li>)}
       </ul>
+      <details><summary>Exact monthly balances (INR)</summary><div className="scroll-x" role="region" tabIndex={0} aria-label="Cash flow data"><table className="tbl"><thead><tr><th>Month</th><th>Lean</th><th>Average</th></tr></thead><tbody>{p.lean.map((v,m)=><tr key={m}><th scope="row">{m}</th><td>{Math.round(v).toLocaleString("en-IN")}</td><td>{Math.round(p.avg[m]).toLocaleString("en-IN")}</td></tr>)}</tbody></table></div></details>
     </div>
   );
 }

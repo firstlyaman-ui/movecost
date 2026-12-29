@@ -33,7 +33,7 @@ export function applyOverride(s: Section, ov?: SectionOverride): Section {
   const lines: Line[] = s.lines
     .filter((l) => !ov.removed.includes(l.key))
     .map((l) => (ov.edits[l.key] ? { ...l, ...ov.edits[l.key], edited: true } : l));
-  for (const a of ov.added) lines.push({ key: a.key, label: a.label, min: ov.edits[a.key]?.min ?? a.min, avg: ov.edits[a.key]?.avg ?? a.avg, custom: true });
+  for (const a of ov.added) if(!s.lines.some(l=>l.key===a.key)&&!lines.some(l=>l.key===a.key)) lines.push({ key: a.key, label: a.label, min: ov.edits[a.key]?.min ?? a.min, avg: ov.edits[a.key]?.avg ?? a.avg, custom: true });
   return { ...s, lines, min: lines.reduce((t, l) => t + l.min, 0), avg: lines.reduce((t, l) => t + l.avg, 0) };
 }
 
@@ -49,7 +49,7 @@ export function distanceKm(a: City, b: City): number {
   const R = 6371, toR = Math.PI / 180;
   const dLat = (b.lat - a.lat) * toR, dLng = (b.lng - a.lng) * toR;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * toR) * Math.cos(b.lat * toR) * Math.sin(dLng / 2) ** 2;
-  return Math.round(2 * R * Math.asin(Math.sqrt(h)) * 1.25); // 1.25 = road factor
+  return Math.round(2 * R * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h)))) * 1.25); // 1.25 = road factor
 }
 
 export function monthlyLiving(i: Inputs): Section {
@@ -78,14 +78,14 @@ export function monthlyLiving(i: Inputs): Section {
 
 export function relocation(i: Inputs): Section & { km: number } {
   const c = i.city;
-  const km = i.fromCity && i.fromCity.id !== c.id ? distanceKm(i.fromCity, c) : i.fromCity ? 0 : 1000;
+  const km = c.id==="custom" ? 1000 : i.fromCity && i.fromCity.id !== c.id ? distanceKm(i.fromCity, c) : i.fromCity ? 0 : 1000;
   const rent = c.rent[i.home];
   const base = [9000, 14000, 20000][i.home], perKm = [10, 15, 21][i.home];
   const movers = km === 0 ? 6000 : base + perKm * km;
   const persons = i.adults + i.kids;
   const travel = km === 0 ? 0 : persons * (km > 800 ? 5500 : 2000);
   const lines: Line[] = [
-    { key: "movers", label: "Packers & movers (incl. transit insurance)", min: movers * 0.75, avg: movers, note: `${km.toLocaleString("en-IN")} km ${i.fromCity ? "road distance" : "assumed"}` },
+    { key: "movers", label: "Packers & movers (incl. transit insurance)", min: movers * 0.75, avg: movers, note: `${km.toLocaleString("en-IN")} km ${i.fromCity && c.id !== "custom" ? "approximate road distance (straight-line × 1.25)" : "assumed distance (edit moving quote)"}` },
     { key: "travel", label: "Family travel to new city", min: travel * 0.6, avg: travel },
     { key: "deposit", label: `Rental security deposit (${c.deposit[0]}–${c.deposit[1]} months)`, min: rent * 0.68 * c.deposit[0], avg: rent * c.deposit[1], note: "Refundable, but locks up cash" },
     { key: "firstRent", label: "First month's rent (advance)", min: rent * 0.68, avg: rent },
@@ -176,18 +176,18 @@ export function compute(i: Inputs): Result {
   const income = Math.max(0, i.income ?? 0);
   const burnMin = Math.max(0, living.min + (bizMonthly?.min ?? 0) - income);
   const burnAvg = Math.max(0, living.avg + (bizMonthly?.avg ?? 0) - income);
-  const runwayMonths = burnMin === 0 ? 999 : Math.max(0, (i.cash - oneTimeMin) / burnMin); // lean-plan basis
+  const runwayMonths = i.cash < oneTimeMin ? 0 : burnMin === 0 ? Infinity : Math.max(0, (i.cash - oneTimeMin) / burnMin); // lean-plan basis
   const breakevenRevenue: Range | null = b && bizMonthly ? [r(bizMonthly.min / b.margin), r(bizMonthly.avg / b.margin)] : null;
 
   let verdict: Result["verdict"];
   const cash = i.cash;
-  if (cash >= totalAvg) verdict = { level: "ready", title: "Ready to move", text: "Your cash covers the average-case plan including full reserves. Keep the reserves untouched and track actuals monthly." };
-  else if (cash >= totalMin) verdict = { level: "tight", title: "Feasible on a lean plan", text: "You can cover the minimum plan with reserves, but not the average one. Choose the lean options (smaller space, used equipment, direct-owner rentals)." };
+  if (cash >= totalAvg) verdict = { level: "ready", title: "Average estimate covered", text: "Your cash covers the average-case plan including full reserves. Keep the reserves untouched and track actuals monthly." };
+  else if (cash >= totalMin) verdict = { level: "tight", title: "Lean estimate covered", text: "You can cover the minimum plan with reserves, but not the average one. Choose the lean options (smaller space, used equipment, direct-owner rentals)." };
   else if (cash >= oneTimeMin) verdict = { level: "risky", title: "Risky — thin safety net", text: "You can pay for the move and setup, but not a full emergency fund. Raise funds, delay the move, or start smaller before committing." };
-  else verdict = { level: "short", title: "Not enough capital yet", text: "Your cash doesn't cover even the minimum one-time costs. Consider a cheaper city, a lower-capex business, or a loan (see funding options)." };
+  else verdict = { level: "short", title: "Not enough capital yet", text: "Your cash doesn't cover even the minimum one-time costs. Consider a cheaper city, a lower-capex business, or review funding options carefully." };
 
   const gap = cash - totalAvg;
-  const score = Math.max(0, Math.min(100, Math.round(Math.min(1, cash / totalAvg) * 50 + Math.min(1, cash / totalMin) * 35 + (b ? (b.risk === "Low" ? 10 : b.risk === "Medium" ? 5 : 0) : 10) + (i.emi > living.avg * 0.3 ? -10 : 5))));
+  const score = Math.max(0, Math.min(100, Math.round((totalAvg === 0 ? 1 : Math.min(1, cash / totalAvg)) * 50 + (totalMin === 0 ? 1 : Math.min(1, cash / totalMin)) * 35 + (b ? (b.risk === "Low" ? 10 : b.risk === "Medium" ? 5 : 0) : 10) + (i.emi > living.avg * 0.3 ? -10 : 5))));
   return { living, reloc, setup, bizMonthly, reserves, totalMin, totalAvg, oneTimeMin, oneTimeAvg, burnMin, burnAvg, breakevenRevenue, runwayMonths, verdict, gap, score };
 }
 
@@ -202,7 +202,7 @@ export function suggestBusinesses(i: Inputs): Suggestion[] {
     const riskAdj = biz.risk === "Low" ? 0.1 : biz.risk === "Medium" ? 0.05 : 0;
     const fit = Math.round((tagScore * 0.55 + afford * 0.35 + riskAdj) * 100);
     const reasons: string[] = [];
-    if (overlap.length) reasons.push(`Matches local demand: ${overlap.slice(0, 3).join(", ")}`);
+    if (overlap.length) reasons.push(`Matches assumed demand tags: ${overlap.slice(0, 3).join(", ")}`);
     if (afford === 1) reasons.push("Your cash covers the full average plan");
     else if (afford >= 0.6) reasons.push("Your cash covers the lean plan with reserves");
     else if (afford > 0) reasons.push("Fits setup cost; reserves would be thin");
@@ -222,13 +222,13 @@ export function riskFlags(i: Inputs, res: Result): string[] {
   const f: string[] = [];
   const c = i.city;
   if (c.deposit[1] >= 5) f.push(`${c.name} landlords often ask ${c.deposit[0]}–${c.deposit[1]} months' deposit — negotiate down to 3 or use deposit-free rental platforms.`);
-  if (i.emi > res.living.avg * 0.3) f.push(`Your EMIs are ${Math.round((i.emi / res.living.avg) * 100)}% of monthly living cost. Above 30% is risky when income is uncertain — consider prepaying the costliest loan.`);
-  if (i.business?.risk === "High") f.push(`${i.business.name} is a high-risk, capex-heavy category: ~60% of new outlets fail inside 3 years. Pilot (pop-up, cloud, shared space) before full build-out.`);
+  if (i.emi > res.living.avg * 0.3) f.push(`Your EMIs are ${(res.living.avg > 0 ? Math.round((i.emi / res.living.avg) * 100) : 100)}% of monthly living cost. Above 30% is risky when income is uncertain — review obligations with a qualified adviser.`);
+  if (i.business?.risk === "High") f.push(`${i.business.name} is a high-risk, capex-heavy category: uncertain demand and fixed expenses may create losses. Pilot (pop-up, cloud, shared space) before full build-out.`);
   if (res.verdict.level === "risky" || res.verdict.level === "short") f.push("Your emergency fund would be under-funded. Don't resign from a current income source until the gap is closed.");
   if (res.runwayMonths < 6) f.push(`Even on the lean plan, cash left after one-time costs covers only ~${res.runwayMonths.toFixed(1)} months of total burn (living + business).`);
   if (i.business && res.setup && res.setup.avg > i.cash * 0.6) f.push("Setup capex is above 60% of your cash. Prefer leasing equipment and revenue-share rentals to stay liquid.");
   if (c.tags.includes("tourism") && i.business && i.business.tags.includes("tourism")) f.push(`Tourism demand in ${c.name} is seasonal — plan cash for 3–4 lean months a year.`);
-  if (!f.length) f.push("No major red flags. Keep a monthly budget-vs-actual review for the first year.");
+  if (!f.length) f.push("No flags from these limited budgeting rules. Keep a monthly budget-vs-actual review for the first year.");
   return f;
 }
 
@@ -246,25 +246,28 @@ export interface Projection { lean: number[]; avg: number[]; leanOut: number | n
 
 /** Month-by-month cash balance. Revenue ramps from 25% of break-even sales to 100% by the
  *  break-even month, then grows 3%/month up to 1.5x break-even. Reserves stay in the balance. */
-export function projection(i: Inputs, res: Result, months = 24, rampOverride?: number): Projection {
+export function projection(i: Inputs, res: Result, months = 24, rampOverride?: number, stress?: {costIncrease:number;salesFactor:number;delayMonths:number}): Projection {
   const b = i.business;
   const income = Math.max(0, i.income ?? 0);
   const ramp: Range | null = b ? (rampOverride ? [rampOverride, rampOverride] : b.breakeven) : null;
-  const run = (oneTime: number, living: number, biz: number, rampM: number) => {
-    const out: number[] = [i.cash - oneTime];
+  const run = (oneTime: number, living: number, biz: number, rampM: number, prepaid: number) => {
+    const factor = 1+(stress?.costIncrease??0);
+    const out: number[] = [i.cash - oneTime*factor];
     const beRev = b ? biz / b.margin : 0;
     for (let m = 1; m <= months; m++) {
       let contribution = 0;
-      if (b) {
-        const rev = m <= rampM ? beRev * (0.25 + 0.75 * (m / rampM)) : beRev * Math.min(1.5, 1 + 0.03 * (m - rampM));
-        contribution = rev * b.margin;
+      if (b && m>(stress?.delayMonths??0)) {
+        const sm=m-(stress?.delayMonths??0);
+        const rev = sm <= rampM ? beRev * ((rampM===1?1:0.25 + 0.75 * ((sm-1) / (rampM-1)))) : beRev * Math.min(1.5, 1 + 0.03 * (sm - rampM));
+        contribution = rev * b.margin * (stress?.salesFactor??1);
       }
-      out.push(out[m - 1] - living - biz + income + contribution);
+      out.push(out[m - 1] - (living + biz)*factor + income + contribution + (m === 1 ? prepaid*factor : 0));
     }
     return out;
   };
-  const lean = run(res.oneTimeMin, res.living.min, res.bizMonthly?.min ?? 0, ramp ? ramp[0] : 1);
-  const avg = run(res.oneTimeAvg, res.living.avg, res.bizMonthly?.avg ?? 0, ramp ? ramp[1] : 1);
+  const credit = (caseKey: "min" | "avg") => Math.min(res.reloc.lines.find(l => l.key === "firstRent")?.[caseKey] ?? 0, res.living.lines.find(l => l.key === "rent")?.[caseKey] ?? 0);
+  const lean = run(res.oneTimeMin, res.living.min, res.bizMonthly?.min ?? 0, ramp ? ramp[0] : 1, credit("min"));
+  const avg = run(res.oneTimeAvg, res.living.avg, res.bizMonthly?.avg ?? 0, ramp ? ramp[1] : 1, credit("avg"));
   const firstNeg = (a: number[]) => { const k = a.findIndex((v) => v < 0); return k < 0 ? null : k; };
   return { lean, avg, leanOut: firstNeg(lean), avgOut: firstNeg(avg), ramp };
 }
@@ -283,6 +286,6 @@ export function toCSV(res: Result): string {
 
 /** Quote a CSV cell and neutralize spreadsheet formula injection. */
 function csvCell(c: string): string {
-  const safe = /^[=+\-@\t\r]/.test(c) ? "'" + c : c;
+  const safe = /^[\s\p{Cc}\p{Cf}]*[=+\-@]|^[\t\r\n]/u.test(c) ? "'" + c : c;
   return `"${safe.replace(/"/g, '""')}"`;
 }

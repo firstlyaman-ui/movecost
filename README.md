@@ -25,9 +25,9 @@ It chooses its AI engine automatically:
 | Default | Perplexity Sonar through Vercel AI Gateway | Nothing on Vercel: the deployment signs in with its own OIDC token. AI Gateway's free credit requires a card on the Vercel team. |
 | `ANTHROPIC_API_KEY` set | Claude with web search | An Anthropic API key (billed to that account). |
 
-Set `RESEARCH_ACCESS_CODE` to require a code before anyone can run the agent. In production (`NODE_ENV=production`) the agent refuses requests with HTTP 503 until that variable is set, so the paid endpoint is not left open. Local development stays usable without it. Each connection is also limited to 10 runs an hour.
+Optional paid research requires explicit owner configuration of both RESEARCH_ENABLED=true and RESEARCH_ACCESS_CODE in every environment. The local calculator does not require either. The in-memory per-instance limit is 10 attempts per connection per hour, not a deployment-wide spending cap.
 
-The agent only works on Vercel deployments (or locally with `vercel env pull`). On preview deployments, `GET /api/research` runs a one-off smoke test; in production it returns 405.
+The agent only works on Vercel deployments (or locally with `vercel env pull`). GET /api/research returns 405 in all environments and never calls a provider.
 
 ## Project layout
 
@@ -61,3 +61,5 @@ npm run build
 ```
 
 Pushing to `main` deploys to production on Vercel; other branches get preview deployments.
+
+Optional AI research is disabled by default in every environment. An owner may explicitly set RESEARCH_ENABLED=true and a strong RESEARCH_ACCESS_CODE only after configuring an authorized provider, cost controls and privacy terms. Per-instance throttling is not a global spending cap. GET never invokes a provider. The planner itself runs without AI.

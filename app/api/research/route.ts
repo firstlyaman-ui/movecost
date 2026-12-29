@@ -1,3 +1,5 @@
+import {reviewProposal} from "../../../lib/research-review";
+import { createHash, timingSafeEqual } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { generateText, Output } from "ai";
@@ -77,19 +79,19 @@ function throttled(ip: string) {
   const now = Date.now();
   pruneHits(now);
   const arr = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
-  arr.push(now);
+  if (arr.length <= 10) arr.push(now);
   hits.set(ip, arr);
   if (hits.size > MAX_TRACKED_IPS) pruneHits(now, true);
   return arr.length > 10;
 }
 
 const HeadSchema = z.object({
-  section: z.string().max(40),
-  key: z.string().max(80),
+  section: z.enum(["reloc","living","setup","bizMonthly","reserves"]),
+  key: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).refine(k=>!["__proto__","constructor","prototype"].includes(k)),
   label: z.string().max(200),
-  min: z.number().finite(),
-  avg: z.number().finite(),
-});
+  min: z.number().finite().min(0).max(1e12),
+  avg: z.number().finite().min(0).max(1e12),
+}).refine(h=>h.min<=h.avg);
 
 const BodySchema = z.object({
   mode: z.enum(["costs", "ask"]),
@@ -97,7 +99,7 @@ const BodySchema = z.object({
   state: z.string().max(80).optional(),
   business: z.string().max(160).nullable().optional(),
   household: z.string().max(400).optional(),
-  cash: z.number().finite().optional(),
+  cash: z.number().finite().min(0).max(1e12).optional(),
   heads: z.array(HeadSchema).max(200).optional(),
   question: z.string().max(2000).optional(),
   accessCode: z.string().max(200).optional(),
@@ -107,21 +109,14 @@ const BodySchema = z.object({
  * Paid research is open in local development. In production it requires RESEARCH_ACCESS_CODE;
  * if that variable is missing the endpoint refuses to call the AI instead of running open.
  */
+const fail = (error: string, status: number) => Response.json({error},{status,headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
 function accessDenied(provided: string | undefined): Response | null {
-  const code = process.env.RESEARCH_ACCESS_CODE?.trim();
-  if (!code) {
-    if (process.env.NODE_ENV === "production") {
-      return Response.json(
-        { error: "The research agent is disabled until RESEARCH_ACCESS_CODE is configured." },
-        { status: 503 },
-      );
-    }
-    return null;
-  }
-  if (provided !== code) return Response.json({ error: "This research agent needs an access code." }, { status: 401 });
-  return null;
+ const code = process.env.RESEARCH_ACCESS_CODE?.trim();
+ if (process.env.RESEARCH_ENABLED !== "true" || !code) return fail("Optional research is disabled by the site owner.",503);
+ const hash=(v:string)=>createHash("sha256").update(v).digest();
+ if (!timingSafeEqual(hash(provided??""),hash(code))) return fail("This research agent needs an access code.",401);
+ return null;
 }
-
 const SYSTEM = "You are a meticulous relocation and small-business cost researcher for Indian cities. Report only figures you found in sources; say when you could not verify something.";
 
 const headList = (b: Body) => (b.heads ?? []).map((h) => `- [${h.section}/${h.key}] ${h.label}: min ₹${h.min}, avg ₹${h.avg}`).join("\n");
@@ -129,7 +124,7 @@ const headList = (b: Body) => (b.heads ?? []).map((h) => `- [${h.section}/${h.ke
 function researchPrompt(b: Body) {
   const base = `Destination: ${b.city}${b.state ? ", " + b.state : ""}, India.
 Business planned: ${b.business ?? "none (moving for a job)"}.
-Household: ${b.household ?? "not given"}. Liquid cash: ₹${b.cash ?? "unknown"}.`;
+Use generic household assumptions; do not infer private finances.`;
   if (b.mode === "ask") {
     return `${base}
 
@@ -165,7 +160,7 @@ async function runGateway(b: Body, send: Send, reqSignal?: AbortSignal): Promise
     });
     return { data: r.output, sources: urlSources(r.sources) };
   } catch (e) {
-    if (isAuthError(e) || isBillingError(e)) throw e; // retrying won't help
+    if (signal.aborted || isAuthError(e) || isBillingError(e) || !/NoObjectGenerated|TypeValidation|JSONParse/i.test(nameOf(e))) throw e; // retrying won't help
     // Sonar occasionally returns JSON that doesn't match the schema: fall back to plain notes, then format them.
     send({ type: "status", text: "Re-reading the findings…" });
     const notes = await generateText({ model: SONAR, system: SYSTEM, prompt: researchPrompt(b), maxOutputTokens: 4000, abortSignal: signal });
@@ -250,74 +245,52 @@ const isAuthError = (e: unknown) => /Authentication|LoadAPIKey/i.test(nameOf(e))
 const isBillingError = (e: unknown) => /credit|insufficient|quota|balance|402/i.test(msgOf(e));
 
 function errorText(e: unknown) {
-  if (e instanceof Anthropic.RateLimitError) return "The research agent is busy (rate limited). Try again in a minute.";
-  if (e instanceof Anthropic.AuthenticationError) return "The research agent's Anthropic API key is invalid.";
-  if (e instanceof Anthropic.APIError) {
-    if (process.env.NODE_ENV === "production") return "Research failed. Please try again.";
-    return `Research failed: ${e.message}`;
-  }
-  const msg = msgOf(e);
-  if (isAuthError(e)) return "The research agent can't sign in to Vercel AI Gateway. It only works on the Vercel deployment.";
-  if (/credit card/i.test(msg)) return "The research agent isn't switched on yet: the site owner needs to add a card in Vercel → AI Gateway to unlock the free monthly credit.";
-  if (isBillingError(e)) return "The research agent's free AI credit for this month is used up. Try again next month.";
-  if (/RateLimit/i.test(nameOf(e)) || /429/.test(msg)) return "The research agent is busy (rate limited). Try again in a minute.";
-  if (/Timeout|Abort/i.test(nameOf(e))) return "The research took too long. Please try again.";
-  if (process.env.NODE_ENV === "production") return "Research failed. Please try again.";
-  return msg ? `Research failed: ${msg}` : "Research failed. Please try again.";
+ if (isAuthError(e)) return "Research is unavailable. Contact the site owner.";
+ if (isBillingError(e)) return "Research quota or billing limit reached.";
+ if (/RateLimit|429/i.test(nameOf(e))) return "Research is busy. Try later.";
+ if (/Timeout|Abort/i.test(nameOf(e))) return "Research stopped or timed out.";
+ return "Research failed. No budget changes were made.";
 }
-
-/** Raw error, shown only on preview deployments to help debugging. */
-function previewDetail(e: unknown) {
-  if (process.env.VERCEL_ENV !== "preview") return {};
-  const cause = JSON.stringify((e as { cause?: unknown })?.cause ?? "");
-  return { detail: `${nameOf(e)}: ${msgOf(e)} ${cause}`.slice(0, 1500) };
-}
-
 async function run(b: Body, send: Send, signal?: AbortSignal) {
-  try {
-    const { data, sources } = process.env.ANTHROPIC_API_KEY ? await runClaude(b, send, signal) : await runGateway(b, send, signal);
-    send({ type: "result", data, sources });
-  } catch (e) {
-    console.error("research failed", e);
-    send({ type: "error", text: errorText(e), ...previewDetail(e) });
-  }
+ try {
+  const {data,sources}=process.env.ANTHROPIC_API_KEY?await runClaude(b,send,signal):await runGateway(b,send,signal);
+  send({type:"result",...reviewProposal(data,sources,b)});
+ } catch(e) {
+  send({type:"error",text:errorText(e)});
+ }
 }
-
+async function boundedJSON(req: Request) {
+ if (!req.body) throw new Error("missing");
+ const reader=req.body.getReader(), decoder=new TextDecoder("utf-8",{fatal:true});
+ let size=0, text="";
+ try {for (;;) {const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>64000){await reader.cancel();throw new Error("large");}text+=decoder.decode(value,{stream:true});}return JSON.parse(text+decoder.decode());}finally{reader.releaseLock();}
+}
 export async function POST(req: Request) {
   let raw: unknown;
   try {
-    raw = await req.json();
+    raw = await boundedJSON(req);
   } catch {
-    return Response.json({ error: "Request body must be valid JSON." }, { status: 400 });
+    return fail("Request body must be valid JSON under 64 KB.",400);
   }
   const parsed = BodySchema.safeParse(raw);
-  if (!parsed.success) return Response.json({ error: "Invalid research request." }, { status: 400 });
+  if (!parsed.success) return fail("Invalid research request.",400);
   const body: Body = parsed.data;
 
-  const denied = accessDenied(body.accessCode);
-  if (denied) return denied;
-
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (throttled(ip)) return Response.json({ error: "Too many research runs from this connection. Try again in an hour." }, { status: 429 });
-  if (body.mode === "ask" && !body.question?.trim()) return Response.json({ error: "City (and a question in ask mode) is required." }, { status: 400 });
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (throttled(ip)) return fail("Too many research runs from this connection. Try again in an hour.",429);
+  const denied = accessDenied(body.accessCode); if (denied) return denied;
+  if (body.mode === "ask" && !body.question?.trim()) return fail("City (and a question in ask mode) is required.",400);
 
   const enc = new TextEncoder();
+  const localAbort=new AbortController();
   const stream = new ReadableStream({
     async start(controller) {
-      await run(body, (o) => controller.enqueue(enc.encode(JSON.stringify(o) + "\n")), req.signal);
-      controller.close();
+      await run(body, (o) => {if(!localAbort.signal.aborted)controller.enqueue(enc.encode(JSON.stringify(o) + "\n"));}, AbortSignal.any([req.signal,localAbort.signal]));
+      if(!localAbort.signal.aborted) controller.close();
     },
+    cancel(){localAbort.abort();},
   });
   return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
-// Smoke test for preview deployments only (they sit behind Vercel login). Disabled in production.
-export async function GET(req: Request) {
-  if (process.env.VERCEL_ENV !== "preview") return new Response(null, { status: 405 });
-  const provided = req.headers.get("x-access-code") ?? new URL(req.url).searchParams.get("accessCode") ?? undefined;
-  const denied = accessDenied(provided);
-  if (denied) return denied;
-  const events: unknown[] = [];
-  await run({ mode: "ask", city: "Jaipur", state: "Rajasthan", business: "Café / Coffee shop", question: "What is the typical monthly rent for a 2BHK flat in a mid-range locality of Jaipur?", heads: [{ section: "living", key: "rent", label: "House rent (2 BHK)", min: 10900, avg: 16000 }] }, (o) => events.push(o), req.signal);
-  return Response.json({ engine: process.env.ANTHROPIC_API_KEY ? "claude" : "gateway", events });
-}
+export async function GET() {return fail("Research requires an intentional POST.",405);}

@@ -11,93 +11,13 @@ import ResearchAgent, { Update } from "./ResearchAgent";
 import TopEarners from "./TopEarners";
 import { inr, lakhs } from "@/lib/format";
 
-interface Scenario { id: string; name: string; params: string; totalAvg: number; totalMin: number; oneTimeAvg: number; burnAvg: number; emergency: number; verdict: string; runway: number }
+import { finiteNumber, oneOf, sanitizeOverrides, sanitizeOverrideStore, sanitizeScenarios, MAX_AMOUNT, validAmount, type Scenario } from "@/lib/state";
 const emptyOv = (): SectionOverride => ({ edits: {}, removed: [], added: [] });
 
 
 function newId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
   return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-}
-
-function finiteNumber(value: unknown, fallback: number, min: number, max: number): number {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
-function oneOf<T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T {
-  if (typeof value === "string" && allowed.every((a) => typeof a === "number")) {
-    const n = Number(value);
-    return (allowed as readonly unknown[]).includes(n) ? (n as T) : fallback;
-  }
-  return (allowed as readonly unknown[]).includes(value) ? (value as T) : fallback;
-}
-
-const SECTION_KEYS: SectionKey[] = ["reloc", "living", "setup", "bizMonthly", "reserves"];
-
-function sanitizeSection(raw: unknown): SectionOverride | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const o = raw as Record<string, unknown>;
-  const edits: SectionOverride["edits"] = {};
-  if (o.edits && typeof o.edits === "object" && !Array.isArray(o.edits)) {
-    for (const [k, v] of Object.entries(o.edits as Record<string, unknown>)) {
-      if (!v || typeof v !== "object") continue;
-      const e = v as Record<string, unknown>;
-      const min = Number(e.min), avg = Number(e.avg);
-      if (!Number.isFinite(min) || !Number.isFinite(avg)) continue;
-      edits[k.slice(0, 80)] = { min, avg };
-    }
-  }
-  const removed = Array.isArray(o.removed) ? o.removed.filter((k): k is string => typeof k === "string").slice(0, 200) : [];
-  const added: SectionOverride["added"] = [];
-  if (Array.isArray(o.added)) {
-    for (const item of o.added.slice(0, 100)) {
-      if (!item || typeof item !== "object") continue;
-      const a = item as Record<string, unknown>;
-      if (typeof a.key !== "string" || typeof a.label !== "string") continue;
-      const min = Number(a.min), avg = Number(a.avg);
-      if (!Number.isFinite(min) || !Number.isFinite(avg)) continue;
-      added.push({ key: a.key.slice(0, 80), label: a.label.slice(0, 200), min, avg });
-    }
-  }
-  return { edits, removed, added };
-}
-
-function sanitizeOverrides(raw: unknown): Overrides {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Overrides = {};
-  for (const key of SECTION_KEYS) {
-    const sec = sanitizeSection((raw as Record<string, unknown>)[key]);
-    if (sec) out[key] = sec;
-  }
-  return out;
-}
-
-function sanitizeOverrideStore(raw: unknown): Record<string, Overrides> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, Overrides> = {};
-  for (const [ctx, value] of Object.entries(raw as Record<string, unknown>).slice(0, 200)) {
-    out[ctx.slice(0, 200)] = sanitizeOverrides(value);
-  }
-  return out;
-}
-
-function sanitizeScenarios(raw: unknown): Scenario[] {
-  if (!Array.isArray(raw)) return [];
-  const out: Scenario[] = [];
-  for (const item of raw.slice(-6)) {
-    if (!item || typeof item !== "object") continue;
-    const s = item as Record<string, unknown>;
-    if (typeof s.id !== "string" || typeof s.name !== "string" || typeof s.params !== "string" || typeof s.verdict !== "string") continue;
-    const nums = [s.totalAvg, s.totalMin, s.oneTimeAvg, s.burnAvg, s.emergency, s.runway].map(Number);
-    if (nums.some((n) => !Number.isFinite(n))) continue;
-    out.push({
-      id: s.id, name: s.name, params: s.params, verdict: s.verdict,
-      totalAvg: nums[0], totalMin: nums[1], oneTimeAvg: nums[2], burnAvg: nums[3], emergency: nums[4], runway: nums[5],
-    });
-  }
-  return out;
 }
 
 function findCity(name: string): City | null {
@@ -126,18 +46,24 @@ export default function Planner() {
   const [agentPreset, setAgentPreset] = useState<{ q: string; n: number } | undefined>();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [storageIssue,setStorageIssue]=useState(false);
+  const [shareIssue,setShareIssue]=useState("");
+  const [stressMode,setStressMode]=useState(false);
+  const [restoreNotice,setRestoreNotice]=useState("");
 
   // Load state: shared URL first, else the last session saved in this browser
   useEffect(() => {
-    const p = new URLSearchParams(window.location.search);
+    const p = new URLSearchParams((window.location.hash.startsWith("#plan=") ? window.location.hash.slice(6) : window.location.search).slice(0, 60000));
     let ovStore: Record<string, Overrides> = {};
     try { ovStore = sanitizeOverrideStore(JSON.parse(localStorage.getItem("movecost.overrides") ?? "{}")); } catch {}
     try { setScenarios(sanitizeScenarios(JSON.parse(localStorage.getItem("movecost.scenarios") ?? "[]"))); } catch { setScenarios([]); }
-    const src = p.get("city") ? p : new URLSearchParams(localStorage.getItem("movecost.last") ?? "");
+    let saved = ""; try { saved = localStorage.getItem("movecost.last") ?? ""; } catch {}
+    const src = p.get("city") ? p : new URLSearchParams(saved.slice(0,60000));
     if (src.get("city")) {
       setCityName(src.get("city")!.slice(0, 120));
       if (src.get("tier")) setTier(oneOf(src.get("tier"), [1, 2, 3] as const, 2));
-      if (src.get("biz")) setBizId(src.get("biz")!.slice(0, 80));
+      if (src.get("biz")) setBizId(oneOf(src.get("biz"), ["none",...BUSINESSES.map(b=>b.id)], "none"));
+      setRamp(Math.round(finiteNumber(src.get("ramp"),0,0,36))); setStressMode(src.get("stress")==="1"); if(src.get("basic")==="1")setRestoreNotice("Basic scenario imported without personal budget. Enter your own amounts.");
       if (src.get("cash")) setCash(finiteNumber(src.get("cash"), 2500000, 0, 1e12));
       if (src.get("from")) setFromName(src.get("from")!.slice(0, 120));
       if (src.get("a")) setAdults(Math.round(finiteNumber(src.get("a"), 2, 1, 8)));
@@ -146,17 +72,18 @@ export default function Planner() {
       if (src.get("l")) setLifestyle(oneOf(src.get("l"), ["frugal", "moderate", "comfortable"] as const, "moderate"));
       if (src.get("emi")) setEmi(finiteNumber(src.get("emi"), 0, 0, 1e10));
       if (src.get("inc")) setIncome(finiteNumber(src.get("inc"), 0, 0, 1e10));
-      if (src.get("ov") && src.get("ctx")) {
-        try { ovStore = { ...ovStore, [src.get("ctx")!.slice(0, 200)]: sanitizeOverrides(JSON.parse(src.get("ov")!)) }; } catch {}
+      if (p.get("city") || src.get("ov")) {
+        const cn=src.get("city")!.slice(0,120); const bk=oneOf(src.get("biz"),["none",...BUSINESSES.map(b=>b.id)],"none"); const restoreCtx=`${findCity(cn)?.id ?? "custom:"+cn.trim().toLowerCase()}|${bk}`;
+        try { ovStore={...ovStore,[restoreCtx]:sanitizeOverrides(JSON.parse(src.get("ov")??"{}"))}; } catch {}
       }
-      if (p.get("city")) setShown(true);
+      if (p.get("city")) { setShown(true); window.history.replaceState(null,"",window.location.pathname); }
     }
     setAllOv(ovStore);
     setLoaded(true);
   }, []);
 
-  useEffect(() => { if (loaded) localStorage.setItem("movecost.overrides", JSON.stringify(allOv)); }, [allOv, loaded]);
-  useEffect(() => { if (loaded) localStorage.setItem("movecost.scenarios", JSON.stringify(scenarios)); }, [scenarios, loaded]);
+  useEffect(() => { if (loaded) try { localStorage.setItem("movecost.overrides", JSON.stringify(allOv)); } catch { setStorageIssue(true); } }, [allOv, loaded]);
+  useEffect(() => { if (loaded) try { localStorage.setItem("movecost.scenarios", JSON.stringify(scenarios,(_,v)=>v===Infinity?"infinite":v)); } catch { setStorageIssue(true); } }, [scenarios, loaded]);
 
   const known = findCity(cityName);
   const city: City | null = known ?? (cityName.trim()
@@ -168,7 +95,7 @@ export default function Planner() {
   // Edits are remembered per city + business, so switching back restores them
   const ctx = `${known ? known.id : "custom:" + cityName.trim().toLowerCase()}|${bizId}`;
   const overrides = allOv[ctx] ?? {};
-  const inputs: Inputs | null = city && cash > 0
+  const inputs: Inputs | null = city && cash >= 0
     ? { city, business, cash, fromCity, adults: Math.max(1, adults), kids: Math.max(0, kids), home, lifestyle, emi: Math.max(0, emi), income: Math.max(0, income), overrides }
     : null;
   const key = JSON.stringify(inputs);
@@ -178,6 +105,7 @@ export default function Planner() {
   const suggestions = useMemo(() => (inputs ? suggestBusinesses(inputs).slice(0, 6) : []), [deferredKey]); // eslint-disable-line
   const cities = useMemo(() => (inputs ? compareCities(inputs) : []), [deferredKey]); // eslint-disable-line
   const proj = useMemo(() => (inputs && res ? projection(inputs, res, 24, ramp || undefined) : null), [key, ramp]); // eslint-disable-line
+  const stress = useMemo(()=>inputs&&res?projection(inputs,res,24,ramp||undefined,{costIncrease:0.15,salesFactor:0.75,delayMonths:3}):null,[key,ramp]);
   const emergency = res?.reserves.lines.find((l) => l.key === "emergency") ?? { min: 0, avg: 0 };
 
   function updOv(section: SectionKey, fn: (o: SectionOverride) => SectionOverride | null) {
@@ -189,22 +117,23 @@ export default function Planner() {
       return { ...all, [ctx]: cur };
     });
   }
-  const editHead = (section: SectionKey) => (k: string, min: number, avg: number) => updOv(section, (o) => { o.edits[k] = { min: Math.round(min), avg: Math.round(avg) }; return o; });
+  const editHead = (section: SectionKey) => (k: string, min: number, avg: number) => updOv(section, (o) => { if (validAmount(min)&&validAmount(avg)&&min<=avg) o.edits[k] = { min: Math.round(min), avg: Math.round(avg) }; return o; });
   const removeHead = (section: SectionKey) => (k: string, custom: boolean) => updOv(section, (o) => {
     if (custom) o.added = o.added.filter((a) => a.key !== k); else o.removed.push(k);
     delete o.edits[k];
     return o;
   });
   const addHead = (section: SectionKey) => (label: string, min: number, avg: number) => updOv(section, (o) => {
-    o.added.push({ key: "c" + newId(), label, min: Math.round(min), avg: Math.round(Math.max(min, avg)) });
+    if (validAmount(min)&&validAmount(avg)&&o.added.length<100&&label.trim()) o.added.push({ key: "c" + newId(), label: label.slice(0,200), min: Math.round(min), avg: Math.round(Math.max(min, avg)) });
     return o;
   });
   const resetSection = (section: SectionKey) => () => updOv(section, () => null);
   function applyResearch(u: Update) {
     const sec = res?.[u.section];
     const exists = sec && "lines" in sec && sec.lines.some((l) => l.key === u.key);
+    if (!sec) return;
     if (exists) editHead(u.section)(u.key, Math.min(u.min, u.avg), Math.max(u.min, u.avg));
-    else addHead(u.section)(u.label, Math.min(u.min, u.avg), Math.max(u.min, u.avg));
+    else if (u.key==="new") addHead(u.section)(u.label, Math.min(u.min, u.avg), Math.max(u.min, u.avg));
   }
   const sectionProps = (k: SectionKey) => ({
     hasEdits: !!overrides[k], onEdit: editHead(k), onRemove: removeHead(k), onAdd: addHead(k), onReset: resetSection(k),
@@ -212,24 +141,26 @@ export default function Planner() {
 
   function params() {
     const p = new URLSearchParams({ city: cityName, biz: bizId, cash: String(cash), a: String(adults), k: String(kids), h: String(home), l: lifestyle, emi: String(emi) });
+    if(stressMode)p.set("stress","1");
+    if (ramp) p.set("ramp",String(ramp));
     if (income) p.set("inc", String(income));
     if (!known) p.set("tier", String(tier));
     if (fromName) p.set("from", fromName);
     if (Object.keys(overrides).length) { p.set("ctx", ctx); p.set("ov", JSON.stringify(overrides)); }
     return p;
   }
-  useEffect(() => { if (loaded) localStorage.setItem("movecost.last", params().toString()); }); // eslint-disable-line
+  useEffect(() => { if (loaded) try { localStorage.setItem("movecost.last", params().toString()); } catch { setStorageIssue(true); } }); // eslint-disable-line
 
   function saveScenario() {
     if (!res || !city) return;
     const name = `${city.name} · ${business ? business.name : "Job move"} · ${lakhs(cash)}`;
-    setScenarios((s) => [...s.filter((x) => x.name !== name), {
+    setScenarios((s) => [...s.filter((x) => x.params !== params().toString()), {
       id: newId(), name, params: params().toString(), totalAvg: res.totalAvg, totalMin: res.totalMin, oneTimeAvg: res.oneTimeAvg,
       burnAvg: res.burnAvg, emergency: emergency.avg, verdict: res.verdict.title, runway: res.runwayMonths,
     }].slice(-6));
   }
   function loadScenario(sc: Scenario) {
-    window.location.search = "?" + sc.params;
+    window.location.hash = "#plan=" + sc.params; window.location.reload();
   }
   function downloadCSV() {
     if (!res || !city) return;
@@ -244,23 +175,26 @@ export default function Planner() {
   function go() {
     if (!inputs) return;
     setShown(true);
-    window.history.replaceState(null, "", "?" + params().toString());
-    setTimeout(() => document.getElementById("results")?.scrollIntoView({ behavior: "smooth" }), 50);
+    setTimeout(()=>document.getElementById("results")?.focus(),50);
   }
 
-  async function share() {
-    window.history.replaceState(null, "", "?" + params().toString());
-    try { await navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch {}
+  async function share(basic=false) {
+    if (!basic && !window.confirm("This link contains exact budget amounts, household details and custom cost labels. Anyone with the link can see them. Copy only if you intend to share these details.")) return;
+    const p=basic?new URLSearchParams({city:known?.name??"",biz:bizId,cash:"0",basic:"1"}):params();
+    if(basic&&!known){setShareIssue("Choose a listed city for a basic share link.");return;}
+    if(p.toString().length>60000){setShareIssue("Plan too large for a link; export CSV instead.");return;}
+    const link=window.location.origin+window.location.pathname+"#plan="+p.toString();
+    try { await navigator.clipboard.writeText(link); setCopied(true); setShareIssue(""); setTimeout(() => setCopied(false), 2000); } catch {setShareIssue("Could not copy. Your budget was not placed in the address bar.");}
   }
 
   // Allocation bar (average case)
   const alloc = res ? [
     { key: "Relocation", v: res.reloc.avg, c: "var(--s1)" },
     { key: "Business setup", v: res.setup?.avg ?? 0, c: "var(--s2)" },
-    { key: "Business reserves", v: res.reserves.avg - emergency.avg, c: "var(--s3)" },
+    { key: "Other reserves", v: res.reserves.avg - emergency.avg, c: "var(--s3)" },
     { key: "Emergency fund", v: emergency.avg, c: "var(--s4)" },
   ].filter((a) => a.v > 0) : [];
-  const barTotal = res ? Math.max(res.totalAvg, cash) : 1;
+  const barTotal = res ? Math.max(1,res.totalAvg, cash) : 1;
 
   const cheapest = [...cities].sort((a, b) => a.totalAvg - b.totalAvg);
   const bestFit = inputs?.business ? [...cities].filter((c) => c.fits).sort((a, b) => b.demand - a.demand || a.totalAvg - b.totalAvg).slice(0, 5) : cheapest.slice(0, 5);
@@ -268,14 +202,15 @@ export default function Planner() {
 
   return (
     <>
-      <section className="card form" aria-label="Your move">
+      <form className="card form" aria-label="Your move" onSubmit={e=>{e.preventDefault();go();}}>
+        <h2>1. Your move</h2><p className="sub">Edit the illustrative starting values. All amounts are Indian rupees (INR).</p>
         <div className="grid3">
           <label>
             <span>Destination city</span>
-            <input list="cities" value={cityName} onChange={(e) => setCityName(e.target.value)} placeholder="e.g. Pune" />
+            <input list="cities" value={cityName} onChange={(e) => setCityName(e.target.value.slice(0,120))} placeholder="e.g. Pune" />
             <datalist id="cities">{CITIES.map((c) => <option key={c.id} value={c.name}>{c.state}</option>)}</datalist>
             {city && !known && (
-              <select value={tier} onChange={(e) => setTier(Number(e.target.value) as 1 | 2 | 3)} className="mt">
+              <select aria-label="Estimated city tier" value={tier} onChange={(e) => setTier(Number(e.target.value) as 1 | 2 | 3)} className="mt">
                 <option value={1}>Not in our data — treat as large metro (tier 1)</option>
                 <option value={2}>Not in our data — treat as mid-size city (tier 2)</option>
                 <option value={3}>Not in our data — treat as small town (tier 3)</option>
@@ -291,7 +226,7 @@ export default function Planner() {
           </label>
           <label>
             <span>Total liquid cash (₹)</span>
-            <input type="number" min={0} step={50000} value={cash || ""} onChange={(e) => setCash(Number(e.target.value))} />
+            <input type="number" min={0} step={1} max={MAX_AMOUNT} value={cash || ""} onChange={(e) => setCash(finiteNumber(e.target.value,0,0,MAX_AMOUNT))} />
             <small className="hint">{cash > 0 ? lakhs(cash) : "Savings you can actually use"}</small>
           </label>
         </div>
@@ -300,10 +235,10 @@ export default function Planner() {
           <summary>Refine your estimate (optional)</summary>
           <div className="grid3">
             <label><span>Moving from</span>
-              <input list="cities" value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder="Current city (for movers cost)" />
+              <input list="cities" value={fromName} onChange={(e) => setFromName(e.target.value.slice(0,120))} placeholder="Current city (for movers cost)" />
             </label>
-            <label><span>Adults</span><input type="number" min={1} max={8} value={adults} onChange={(e) => setAdults(Number(e.target.value))} /></label>
-            <label><span>Children</span><input type="number" min={0} max={6} value={kids} onChange={(e) => setKids(Number(e.target.value))} /></label>
+            <label><span>Adults</span><input type="number" min={1} max={8} value={adults} onChange={(e) => setAdults(Math.round(finiteNumber(e.target.value,1,1,8)))} /></label>
+            <label><span>Children</span><input type="number" min={0} max={6} value={kids} onChange={(e) => setKids(Math.round(finiteNumber(e.target.value,0,0,6)))} /></label>
             <label><span>Home size</span>
               <select value={home} onChange={(e) => setHome(Number(e.target.value) as HomeSize)}>
                 <option value={0}>1 BHK</option><option value={1}>2 BHK</option><option value={2}>3 BHK</option>
@@ -314,16 +249,20 @@ export default function Planner() {
                 <option value="frugal">Frugal</option><option value="moderate">Moderate</option><option value="comfortable">Comfortable</option>
               </select>
             </label>
-            <label><span>Existing EMIs per month (₹)</span><input type="number" min={0} step={1000} value={emi || ""} onChange={(e) => setEmi(Number(e.target.value))} placeholder="0" /></label>
-            <label><span>Other monthly income (₹)</span><input type="number" min={0} step={5000} value={income || ""} onChange={(e) => setIncome(Number(e.target.value))} placeholder="Salary, rent received…" /></label>
+            <label><span>Existing EMIs per month (₹)</span><input type="number" min={0} step={1} value={emi || ""} onChange={(e) => setEmi(finiteNumber(e.target.value,0,0,1e+10))} placeholder="0" /></label>
+            <label><span>Other monthly income after tax (₹)</span><input type="number" min={0} step={1} value={income || ""} onChange={(e) => setIncome(finiteNumber(e.target.value,0,0,1e+10))} placeholder="Salary, rent received…" /></label>
           </div>
         </details>
 
-        <button className="primary" onClick={go} disabled={!inputs}>Calculate my moving cost</button>
-      </section>
+        {restoreNotice&&<p role="status" className="note">{restoreNotice}</p>}
+        <p className="note">The calculator runs locally. Inputs and saved plans stay in this browser unless you explicitly share a link or use optional research.</p>
+        <button type="button" className="mini" onClick={()=>{if(!window.confirm("Clear locally saved MoveCost plans and edits?"))return; try {for(const k of ["movecost.last","movecost.overrides","movecost.scenarios"])localStorage.removeItem(k);}catch{setStorageIssue(true);return;} window.location.replace(window.location.pathname);}}>Clear saved plans</button>
+        {storageIssue && <p role="status" className="note">Browser storage is unavailable. Save or export manually before closing.</p>}
+        <button type="submit" className="primary" disabled={!inputs}>Calculate my moving cost</button>
+      </form>
 
       {shown && res && inputs && city && (
-        <div id="results" className="results">
+        <div id="results" className="results" tabIndex={-1} aria-label="Budget results">
           <div className={`verdict v-${res.verdict.level}`}>
             <div>
               <div className="eyebrow">{city.name}{known ? `, ${city.state}` : " (estimated)"} · {business ? business.name : "Job relocation"}</div>
@@ -331,7 +270,7 @@ export default function Planner() {
               <p>{res.verdict.text}</p>
             </div>
             <div className="score" aria-label={`Readiness score ${res.score} out of 100`}>
-              <b>{res.score}</b><span>Readiness<br />score / 100</span>
+              <b>{res.score}</b><span>Budget coverage<br />score / 100</span>
             </div>
           </div>
 
@@ -341,7 +280,7 @@ export default function Planner() {
             <div className="tile"><span>Monthly burn</span><b>{lakhs(res.burnAvg)}</b><small>Living{business ? " + business" : ""} · min {lakhs(res.burnMin)}</small></div>
             <div className="tile"><span>Emergency fund</span><b>{lakhs(emergency.avg)}</b><small>Set aside · min {lakhs(emergency.min)}</small></div>
             <div className="tile"><span>{res.gap >= 0 ? "Surplus after plan" : "Shortfall vs average plan"}</span><b className={res.gap >= 0 ? "pos" : "neg"}>{lakhs(res.gap)}</b><small>{res.gap < 0 && cash >= res.totalMin ? "Covered on the lean plan" : "Against average case"}</small></div>
-            <div className="tile"><span>Cash runway</span><b>{res.runwayMonths >= 999 ? "∞" : res.runwayMonths.toFixed(1) + " mo"}</b><small>Lean plan, after one-time costs</small></div>
+            <div className="tile"><span>Cash runway</span><b>{!Number.isFinite(res.runwayMonths) ? "∞" : res.runwayMonths.toFixed(1) + " mo"}</b><small>Lean plan, after one-time costs</small></div>
           </div>
 
           <div className="card">
@@ -364,21 +303,22 @@ export default function Planner() {
             </ul>
           </div>
 
-          <p className="hint edit-hint">Tip: press <b>Edit</b> on any table to change amounts, remove a head or add your own. Your changes are saved in this browser and included in shared links.</p>
-          <div className="cols">
+          <nav className="jump-nav" aria-label="Results sections"><a href="#breakdown">Cost breakdown</a><a href="#cashflow">Cash flow</a><a href="#agent">Research</a><a href="#export">Export</a></nav>
+          <p className="hint edit-hint">Tip: use <b>Edit</b> on any table to change amounts, remove a head or add your own. Your changes are saved in this browser when storage is available. Sharing exact finances requires consent.</p>
+          <div className="cols" id="breakdown">
             <EditableSection s={res.reloc} {...sectionProps("reloc")} />
             <EditableSection s={res.living} {...sectionProps("living")} />
             {res.setup && <EditableSection s={res.setup} {...sectionProps("setup")} />}
             {res.bizMonthly && business && res.breakevenRevenue && (
               <EditableSection s={res.bizMonthly} {...sectionProps("bizMonthly")} extra={
-                <p className="callout">To break even you need roughly <b>{lakhs(res.breakevenRevenue[0])}–{lakhs(res.breakevenRevenue[1])} in monthly sales</b> (at ~{Math.round(business.margin * 100)}% gross margin). Typical time to break even: {business.breakeven[0]}–{business.breakeven[1]} months.</p>
+                <p className="callout">To break even you need roughly <b>{lakhs(res.breakevenRevenue[0])}–{lakhs(res.breakevenRevenue[1])} in monthly sales</b> (at ~{Math.round(business.margin * 100)}% assumed contribution margin). Assumed operating break-even period: {business.breakeven[0]}–{business.breakeven[1]} months.</p>
               } />
             )}
             <EditableSection s={res.reserves} {...sectionProps("reserves")} extra={<p className="callout">Park reserves in a liquid fund or sweep-in FD, separate from your business account. Touch them only for genuine emergencies.</p>} />
           </div>
 
           {proj && (
-            <div className="card">
+            <div className="card" id="cashflow">
               <div className="sec-head">
                 <h3>24-month cash-flow projection</h3>
                 {business && (
@@ -390,13 +330,17 @@ export default function Planner() {
               <p className="sub">
                 {(() => {
                   const when = (m: number | null) => (m === 0 ? "from day one" : `in month ${m}`);
-                  if (proj.avgOut === null && proj.leanOut === null) return "Your cash stays positive for 24 months on both plans.";
+                  if (proj.avgOut === null && proj.leanOut === null) return "No negative month-end balance in 24 months on both plans.";
+                  if (proj.avgOut === null) return `Lean plan cash becomes negative ${when(proj.leanOut)}; average plan has no negative balance within 24 months.`;
                   if (proj.leanOut === null) return `On the average plan cash runs out ${when(proj.avgOut)}; the lean plan stays positive for 24 months.`;
                   return `Cash runs out ${when(proj.leanOut)} on the lean plan${proj.avgOut !== null ? ` and ${when(proj.avgOut)} on the average plan` : ""}.`;
                 })()}
-                {" "}Assumes {business ? "sales ramp from 25% to break-even, then grow 3%/month" : "no new income"}{income ? ` plus ${lakhs(income)}/month other income` : ""}.
+                {" "}First month rent paid upfront is credited against month 1 up to the modeled rent. Deposits remain locked in this illustration. Assumes {business ? "sales ramp from 25% to break-even, then grow 3%/month" : "no new income"}{income ? ` plus ${lakhs(income)}/month other income` : ""}.
               </p>
-              <CashflowChart p={proj} />
+              <label className="chk"><input type="checkbox" checked={stressMode} onChange={e=>setStressMode(e.target.checked)}/> Test downside assumptions: costs +15%{business ? ", sales −25%, opening delayed 3 months":""}</label>
+              {stressMode && stress && <p className="callout">Downside average balance at month 24: <b>{inr(stress.avg[24])}</b>. First negative month: {stress.avgOut===null?"none within model":stress.avgOut}. This is a deterministic scenario, not an AI forecast.</p>}
+              <CashflowChart p={stressMode&&stress?stress:proj} />
+              <p className="note">Excludes inflation, income tax, GST treatment, delayed collections, financing changes and replacement capital unless added to costs. Business operating break-even does not cover household costs.</p>
             </div>
           )}
 
@@ -407,7 +351,9 @@ export default function Planner() {
             business={business?.name ?? null}
             household={`${adults} adult(s), ${kids} child(ren), ${["1", "2", "3"][home]} BHK, ${lifestyle} lifestyle`}
             cash={cash}
-            heads={[res.reloc, res.living, res.setup, res.bizMonthly, res.reserves].flatMap((sec) => sec ? sec.lines.map((l) => ({ section: sec.key, key: l.key, label: l.label, min: l.min, avg: l.avg })) : [])}
+            contextKey={key}
+            heads={(() => { const generic=compute({...inputs,cash:0,emi:0,income:0,adults:2,kids:0,home:1,lifestyle:"moderate",fromCity:null,overrides:undefined}); return [generic.reloc,generic.living,generic.setup,generic.bizMonthly,generic.reserves].flatMap((sec) => sec ? sec.lines.map((l) => ({ section: sec.key, key: l.key, label: l.label, min: l.min, avg: l.avg })) : []);})()}
+            currentHeads={[res.reloc,res.living,res.setup,res.bizMonthly,res.reserves].flatMap(sec=>sec?sec.lines.map(l=>({section:sec.key,key:l.key,label:l.label,min:l.min,avg:l.avg})):[])}
             onApply={applyResearch}
             preset={agentPreset}
           />
@@ -430,24 +376,24 @@ export default function Planner() {
             city={city}
             cash={cash}
             currentPlanId={bizId}
-            onPlan={(id) => { setBizId(id); setRamp(0); document.getElementById("results")?.scrollIntoView({ behavior: "smooth" }); }}
+            onPlan={(id) => { setBizId(id); setRamp(0); document.getElementById("results")?.focus(); }}
             onResearch={(q) => setAgentPreset({ q, n: Date.now() })}
           />
 
           <div className="card">
-            <h3>Businesses that suit {city.name}</h3>
-            <p className="sub">Ranked by local demand drivers ({city.tags.slice(0, 5).join(", ")}), your cash and risk. {city.economy}</p>
+            <h3>Business ideas to investigate in {city.name}</h3>
+            <p className="sub">Ranked by bundled demand tags ({city.tags.slice(0, 5).join(", ")}), your cash and risk. {city.economy}</p>
             <div className="sugg">
               {suggestions.map((s) => (
-                <button key={s.biz.id} className={`sg ${s.biz.id === bizId ? "active" : ""}`} onClick={() => { setBizId(s.biz.id); }}>
-                  <div className="sg-top"><b>{s.biz.name}</b><span className="fit">{s.fit}% fit</span></div>
+                <button key={s.biz.id} className={`sg ${s.biz.id === bizId ? "active" : ""}`} onClick={() => { setBizId(s.biz.id); setRamp(0); }}>
+                  <div className="sg-top"><b>{s.biz.name}</b><span className="fit">{s.fit}% heuristic fit</span></div>
                   <div className="meter"><div style={{ width: `${s.fit}%` }} /></div>
                   <div className="sg-cap">Capital needed: {lakhs(s.capitalMin)} – {lakhs(s.capitalAvg)}</div>
                   <ul>{s.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
                 </button>
               ))}
             </div>
-            <p className="note">Click a suggestion to recalculate the whole plan for it.</p>
+            <p className="note">Choose a suggestion to recalculate. Alternatives exclude custom cost edits.</p>
           </div>
 
           <div className="cols">
@@ -457,8 +403,8 @@ export default function Planner() {
             </div>
             <div className="card">
               <h3>How {city.name} compares</h3>
-              <p className="sub">{known ? `#${thisCityRank} of ${cities.length} cities by total capital for this same plan.` : "Your custom city vs. cities in our data."} {business ? "Best alternatives your cash covers, ranked by demand fit:" : "Cheapest cities for this plan:"}</p>
-              <table className="tbl">
+              <p className="sub">{known ? `#${thisCityRank} of ${cities.length} cities by bundled total capital (excludes custom edits).` : "Your custom city vs. cities in our data."} {business ? "Best alternatives your cash covers, ranked by demand fit:" : "Cheapest cities for this plan:"}</p>
+              <div className="scroll-x" role="region" tabIndex={0} aria-label="City comparison"><table className="tbl">
                 <thead><tr><th>City</th><th className="num">Living / mo</th><th className="num">Total needed</th></tr></thead>
                 <tbody>
                   {bestFit.map((c) => (
@@ -466,7 +412,7 @@ export default function Planner() {
                   ))}
                   {!bestFit.length && <tr><td colSpan={3}>No city in our data fits this budget for this business — try a lower-capex business.</td></tr>}
                 </tbody>
-              </table>
+              </table></div>
             </div>
           </div>
 
@@ -496,7 +442,7 @@ export default function Planner() {
             {scenarios.length === 0 ? (
               <p className="sub">Save up to 6 plans (different cities, businesses or budgets) and compare them side by side.</p>
             ) : (
-              <div className="scroll-x">
+              <div className="scroll-x" role="region" tabIndex={0} aria-label="Saved scenario comparison">
                 <table className="tbl">
                   <thead><tr><th>Scenario</th><th className="num">Total needed</th><th className="num">One-time</th><th className="num">Monthly burn</th><th className="num">Emergency fund</th><th className="num">Runway</th><th>Verdict</th><th /></tr></thead>
                   <tbody>
@@ -504,7 +450,7 @@ export default function Planner() {
                       <tr key={sc.id}>
                         <td><button className="link" onClick={() => loadScenario(sc)}>{sc.name}</button></td>
                         <td className="num">{lakhs(sc.totalAvg)}</td><td className="num">{lakhs(sc.oneTimeAvg)}</td><td className="num">{lakhs(sc.burnAvg)}</td>
-                        <td className="num">{lakhs(sc.emergency)}</td><td className="num">{sc.runway >= 999 ? "∞" : sc.runway.toFixed(1) + " mo"}</td><td>{sc.verdict}</td>
+                        <td className="num">{lakhs(sc.emergency)}</td><td className="num">{!Number.isFinite(sc.runway) ? "∞" : sc.runway.toFixed(1) + " mo"}</td><td>{sc.verdict}</td>
                         <td><button className="del" onClick={() => setScenarios((s) => s.filter((x) => x.id !== sc.id))} aria-label={`Delete ${sc.name}`}>✕</button></td>
                       </tr>
                     ))}
@@ -514,12 +460,13 @@ export default function Planner() {
             )}
           </div>
 
-          <div className="actions">
-            <button onClick={share}>{copied ? "Link copied ✓" : "Copy shareable link"}</button>
+          <div className="actions" id="export">
+            <button onClick={()=>share(true)}>Copy basic link (no personal budget)</button><button onClick={()=>share(false)}>Copy full plan link</button>{copied&&<span role="status">Link copied ✓</span>}
             <button onClick={downloadCSV}>Download CSV</button>
             <button onClick={() => window.print()}>Print / Save as PDF</button>
           </div>
-          <p className="disclaimer">Estimates are 2026 planning ranges built from public rental listings, cost-of-living indices and typical small-business setup quotes. Actual costs vary by locality, season and negotiation. Verify scheme limits on official portals before applying. This is not financial advice.</p>
+          {shareIssue && <p role="alert">{shareIssue}</p>}
+          <p className="disclaimer">These are bundled 2026 planning assumptions, not independently verified current quotes. Actual costs vary by locality, season and negotiation. Verify scheme limits on official portals before applying. This is not financial advice.</p>
         </div>
       )}
     </>

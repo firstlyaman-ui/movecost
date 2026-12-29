@@ -26,23 +26,23 @@ export default function TopEarners({ city, cash, currentPlanId, onPlan, onResear
   return (
     <div className="card">
       <div className="sec-head">
-        <h3>Top 20 earning businesses & services in {city.name}</h3>
+        <h3>Illustrative earning scenarios in {city.name}</h3>
         <button className="mini" onClick={() => onResearch(`What are the highest-earning businesses and services in ${city.name} right now? For the top 10, give typical monthly revenue, net profit, investment needed and the best localities, with sources.`)}>
           Verify with live research
         </button>
       </div>
       <p className="sub">
-        Ranked by estimated monthly net profit for one well-run outlet or practice, weighted by local demand ({city.tags.slice(0, 5).join(", ")}) and spending power.
+        Ranked by modeled monthly net profit (not a verified earnings ranking) for one well-run outlet or practice, weighted by local demand ({city.tags.slice(0, 5).join(", ")}) and spending power.
       </p>
       <div className="earn-filters">
-        <div className="tabs" role="tablist" aria-label="Filter by type">
+        <div className="tabs" role="group" aria-label="Filter by type">
           {KINDS.map((k) => (
-            <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{LABELS[k]}</button>
+            <button key={k} aria-pressed={kind === k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{LABELS[k]}</button>
           ))}
         </div>
-        <label className="chk"><input type="checkbox" checked={onlyAffordable} onChange={(e) => setOnlyAffordable(e.target.checked)} /> Only what my cash ({compact(cash)}) can start</label>
+        <label className="chk"><input type="checkbox" checked={onlyAffordable} onChange={(e) => setOnlyAffordable(e.target.checked)} /> Only modeled opening investment my cash ({compact(cash)}) can start</label>
       </div>
-      <div className="scroll-x">
+      <div className="scroll-x" role="region" tabIndex={0} aria-label="Illustrative earning scenarios">
         <table className="tbl earn">
           <thead>
             <tr>
@@ -61,7 +61,7 @@ export default function TopEarners({ city, cash, currentPlanId, onPlan, onResear
                 <td className="num rank">{i + 1}</td>
                 <td>
                   <b>{r.e.name}</b> <span className="tag">{r.e.kind}</span>
-                  {r.affordable ? <span className="tag ok-tag">within your cash</span> : null}
+                  {r.affordable ? <span className="tag ok-tag">opening investment fits</span> : null}
                   <div className="note">{r.e.why}</div>
                   <div className="note">
                     Demand fit {r.demand}%{r.matched.length ? ` · driven by ${r.matched.join(", ")}` : ""}

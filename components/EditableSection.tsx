@@ -19,11 +19,13 @@ export default function EditableSection({ s, extra, hasEdits, onEdit, onRemove, 
   const [label, setLabel] = useState("");
   const [nMin, setNMin] = useState("");
   const [nAvg, setNAvg] = useState("");
+  const [error,setError]=useState("");
 
   function add() {
-    const min = Number(nMin) || 0;
-    const avg = Number(nAvg) || min;
-    if (!label.trim() || (min <= 0 && avg <= 0)) return;
+    const min = Number(nMin);
+    const avg = nAvg.trim()===""?min:Number(nAvg);
+    if (!label.trim() || !Number.isFinite(min)||!Number.isFinite(avg)||min<0||avg<min||avg>1e12){setError("Enter a label and valid non-negative minimum / average amounts (minimum ≤ average)."); return;}
+    setError("");
     onAdd(label.trim(), min, avg);
     setLabel(""); setNMin(""); setNAvg("");
   }
@@ -33,13 +35,13 @@ export default function EditableSection({ s, extra, hasEdits, onEdit, onRemove, 
       <div className="sec-head">
         <h3>{s.title}</h3>
         <div className="sec-actions">
-          {hasEdits && <button className="mini ghost" onClick={onReset} title="Undo all changes in this section">Reset</button>}
-          <button className={`mini ${editing ? "on" : ""}`} onClick={() => setEditing(!editing)} aria-pressed={editing}>
+          {hasEdits && <button className="mini ghost" onClick={onReset} aria-label={"Reset "+s.title} title="Undo all changes in this section">Reset</button>}
+          <button className={`mini ${editing ? "on" : ""}`} onClick={() => setEditing(!editing)} aria-pressed={editing} aria-label={(editing?"Finish editing ":"Edit ")+s.title}>
             {editing ? "Done" : "Edit"}
           </button>
         </div>
       </div>
-      <table className="tbl">
+      <div className="scroll-x" role="region" tabIndex={0} aria-label={s.title+" costs"}><table className="tbl">
         <thead><tr><th>Item</th><th className="num">Minimum</th><th className="num">Average</th>{editing && <th aria-label="Remove" />}</tr></thead>
         <tbody>
           {s.lines.map((l) => (
@@ -52,9 +54,9 @@ export default function EditableSection({ s, extra, hasEdits, onEdit, onRemove, 
               </td>
               {editing ? (
                 <>
-                  <td className="num"><input className="amt" type="number" min={0} step={500} value={l.min} aria-label={`${l.label} minimum`}
+                  <td className="num"><input className="amt" type="number" min={0} max={1e12} step={1} value={l.min} aria-label={`${l.label} minimum`}
                     onChange={(e) => onEdit(l.key, Math.max(0, Number(e.target.value)), Math.max(l.avg, Number(e.target.value)))} /></td>
-                  <td className="num"><input className="amt" type="number" min={0} step={500} value={l.avg} aria-label={`${l.label} average`}
+                  <td className="num"><input className="amt" type="number" min={0} max={1e12} step={1} value={l.avg} aria-label={`${l.label} average`}
                     onChange={(e) => onEdit(l.key, Math.min(l.min, Math.max(0, Number(e.target.value))), Math.max(0, Number(e.target.value)))} /></td>
                   <td><button className="del" onClick={() => onRemove(l.key, !!l.custom)} aria-label={`Remove ${l.label}`} title="Remove this head">✕</button></td>
                 </>
@@ -68,15 +70,16 @@ export default function EditableSection({ s, extra, hasEdits, onEdit, onRemove, 
           ))}
           {editing && (
             <tr className="addrow">
-              <td><input placeholder="New head, e.g. Pet care" value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} /></td>
-              <td className="num"><input className="amt" type="number" min={0} placeholder="Min" value={nMin} onChange={(e) => setNMin(e.target.value)} /></td>
-              <td className="num"><input className="amt" type="number" min={0} placeholder="Avg" value={nAvg} onChange={(e) => setNAvg(e.target.value)} /></td>
+              <td><input aria-label="New cost label" maxLength={200} placeholder="New head, e.g. Pet care" value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} /></td>
+              <td className="num"><input className="amt" type="number" min={0} aria-label="New minimum in INR" max={1e12} placeholder="Min" value={nMin} onChange={(e) => setNMin(e.target.value)} /></td>
+              <td className="num"><input className="amt" type="number" min={0} aria-label="New average in INR" max={1e12} placeholder="Avg" value={nAvg} onChange={(e) => setNAvg(e.target.value)} /></td>
               <td><button className="addbtn" onClick={add} aria-label="Add head" title="Add head">+</button></td>
             </tr>
           )}
         </tbody>
         <tfoot><tr><td>Total</td><td className="num">{inr(s.min)}</td><td className="num">{inr(s.avg)}</td>{editing && <td />}</tr></tfoot>
-      </table>
+      </table></div>
+      {error && <p role="alert" className="err">{error}</p>}
       {extra}
     </div>
   );
