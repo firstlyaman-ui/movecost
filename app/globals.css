@@ -264,3 +264,32 @@ summary{padding-block:10px;cursor:pointer}
 @media(max-width:640px){.tbl.earn,.tbl.earn tbody{display:table!important}.tbl.earn tbody{display:table-row-group!important}.tbl.earn thead{display:table-header-group!important}.tbl.earn tr{display:table-row!important}.tbl.earn td{display:table-cell!important;padding:8px!important}.tbl.earn td[data-label]::before{display:none}.tbl.earn{min-width:760px}.card .sec-head{align-items:flex-start}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile b{font-size:clamp(17px,5vw,23px);overflow-wrap:anywhere}.chart .axis{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 @media print{:root{color-scheme:light;--bg:#fff;--surface:#fff;--text:#191919;--text2:#454545;--accent:#175b98;--line:#ccc;--good:#0a6524;--bad:#a1281e;--warn:#805500}.jump-nav,.mini,.del,.addbtn,.chk{display:none!important}.scroll-x{overflow:visible}.tbl{min-width:0!important}}
+
+/* Kedia Labs motion polish: responsive feedback, no new dependencies or data changes. */
+@media screen {
+  .hero { background: linear-gradient(155deg, var(--surface) 35%, var(--accent-soft)); box-shadow: 0 12px 32px color-mix(in srgb,var(--text) 7%, transparent); }
+  .card, .tile { box-shadow: 0 3px 12px color-mix(in srgb,var(--text) 4%, transparent); }
+  .form input, .form select, .primary, .mini, .actions button, .del, .addbtn, .sg, .tabs button, .jump-nav a { transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 120ms ease; }
+  .primary { box-shadow: inset 0 1px 0 #ffffff26, 0 3px 0 color-mix(in srgb,var(--accent) 68%,var(--text)); }
+  .primary:disabled { box-shadow: none; }
+  .primary:not(:disabled):active, .actions button:not(:disabled):active, .mini:not(:disabled):active, .addbtn:not(:disabled):active { transform: translateY(2px); box-shadow: none; }
+  .sg.active { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb,var(--accent-soft) 54%,var(--surface)); }
+  .form label { font-size: 14px; }
+  .form input:hover, .form select:hover { border-color: var(--accent); }
+  .sec-actions { flex-wrap: wrap; }
+  .tabs { border-radius: 12px; padding: 3px; gap: 2px; }
+  .tabs button { border-radius: 9px; }
+  .tabs button.on { box-shadow: 0 1px 4px color-mix(in srgb,var(--text) 16%,transparent); }
+  .jump-nav a:active { background: var(--accent-soft); }
+  .actions button { text-align: left; }
+  @media (hover:hover) {
+    .mini:not(:disabled):hover, .actions button:not(:disabled):hover, .jump-nav a:hover, .tabs button:not(.on):hover, .sg:hover { background-color: var(--accent-soft); border-color: var(--accent); }
+  }
+  @media(max-width: 540px) {
+    .actions button { flex: 1 1 100%; }
+    .form .primary { width: 100%; }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .primary:not(:disabled):active, .actions button:not(:disabled):active, .mini:not(:disabled):active, .addbtn:not(:disabled):active { transform: none; }
+  }
+}
