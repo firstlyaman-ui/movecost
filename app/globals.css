@@ -293,3 +293,21 @@ summary{padding-block:10px;cursor:pointer}
     .primary:not(:disabled):active, .actions button:not(:disabled):active, .mini:not(:disabled):active, .addbtn:not(:disabled):active { transform: none; }
   }
 }
+
+/* Chart inspection: real values, touch and keyboard, no axis animation distortion. */
+.chart-wrap .chart{touch-action:pan-y}
+.chart-inspector{border:1px solid var(--line);background:var(--bg);border-radius:16px;margin:12px 0 6px;padding:12px;display:grid;gap:10px}
+.chart-month-control label{display:block;font-size:13px;color:var(--text2)}
+.chart-month-actions{display:flex;align-items:center;gap:10px}
+.chart-month-actions button{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);min-width:44px;height:44px;font-size:20px}
+.chart-month-actions button:disabled{opacity:.4}
+.chart-month-actions input{accent-color:var(--accent);min-width:0;width:auto;flex:1;min-height:44px}
+.chart-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chart-values>div{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+.chart-values span,.chart-values b{display:block;overflow-wrap:anywhere}
+.chart-values span{font-size:12px;color:var(--text2)}
+.chart-values i{display:inline-block;height:9px;width:9px;border-radius:50%;margin-right:6px}
+.chart-values b{font-size:clamp(14px,4.4vw,20px);font-variant-numeric:tabular-nums}
+.chart-month-actions button:not(:disabled):active{transform:scale(.94)}
+@media (prefers-reduced-motion:no-preference){.chart-values>div{transition:background-color .2s,border-color .2s}.chart-month-actions button{transition:transform .18s cubic-bezier(.2,.8,.2,1)}}
+@media(prefers-reduced-motion:reduce){.chart-month-actions button:active{transform:none}}
